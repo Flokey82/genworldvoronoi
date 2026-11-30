@@ -3,7 +3,6 @@ package bio
 import (
 	"log"
 	"math"
-	"math/rand"
 
 	"github.com/Flokey82/genbiome"
 )
@@ -132,19 +131,15 @@ func (b *BioLevel) NewChild(name string, options ...BioLevelOption) *BioLevel {
 	child := &BioLevel{
 		Name:              name,
 		Level:             b.Level + 1,
-		Hereditary:        b.Hereditary,
+		Hereditary:        append([]BioProperty(nil), b.Hereditary...),
 		Parent:            b,
 		SpeciesProperties: b.SpeciesProperties,
 		SpeciesTolerances: b.SpeciesTolerances,
 	}
 
-	// Pick a random number of inheritable properties.
-	n := rand.Intn(len(b.Inheritable) + 1)
-	for i, prop := range rand.Perm(len(b.Inheritable)) {
-		if i >= n {
-			break
-		}
-		child.Inheritable = append(child.Inheritable, b.Inheritable[prop])
+	// Copy inheritable properties deterministically (avoid global rand at package init).
+	if len(b.Inheritable) > 0 {
+		child.Inheritable = append([]BioProperty(nil), b.Inheritable...)
 	}
 
 	// Apply options.
@@ -177,7 +172,13 @@ func (b *BioLevel) ToSpecies() *Species {
 		SpeciesProperties: b.SpeciesProperties,
 		SpeciesTolerances: b.SpeciesTolerances,
 	}
-	sp.SpeciesProperties.Family = SpeciesFamily(b.Parent.Name)
+	if b.Parent != nil {
+		if b.Parent.Parent != nil && b.Level == BioLevelSpecies {
+			sp.SpeciesProperties.Family = SpeciesFamily(b.Parent.Parent.Name)
+		} else {
+			sp.SpeciesProperties.Family = SpeciesFamily(b.Parent.Name)
+		}
+	}
 	return sp
 }
 
@@ -610,7 +611,7 @@ var (
 		BioLevelEcosphere(EcosphereTypeRiver|EcosphereTypeLake|EcosphereTypeOcean),
 		BioLevelElevRange(0, 0.01),
 	)
-	SpeciesAlligator = FamilyReptile.NewChild("Alligator",
+	SpeciesAlligator = GenusCrocodilia.NewChild("Alligator",
 		BioLevelEcosphere(EcosphereTypeRiver),
 		BioLevelElevRange(0, 0.02),
 	)

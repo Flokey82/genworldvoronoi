@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 // Convert the distance between two regions to kilometers.
@@ -78,31 +76,32 @@ func (m *Civ) calcMaxPopPerRegion(r int) int {
 	return int(regArea * m.arableLandFunc(r) * 10) // 10 people per km^2
 }
 
-// cleanupTribes removes tribes with a population of 0 and
-// sorts them by descending population size.
+// cleanupTribes removes tribes with a population of 0.
 func (m *Civ) cleanupTribes() {
+	var toRemove []*Tribe
 	for _, t := range m.Tribes.Objects {
 		if t.Population <= 0 {
-			m.Tribes.RemoveObject(t)
-			m.Cultures.SetIDAt(t.RegionID, -1)
-		} else {
+			toRemove = append(toRemove, t)
+		} else if t.Culture != nil {
 			m.Cultures.SetIDAt(t.RegionID, t.Culture.ID)
 		}
 	}
+	for _, t := range toRemove {
+		m.Tribes.RemoveObject(t)
+		m.Cultures.SetIDAt(t.RegionID, -1)
+	}
 }
-
 
 // Update the resource exhaustion for each region.
 func (m *Civ) updateResourceExhaustion() {
-	calcMaxPopPerRegion := func(r int) int {
-		regArea := m.GetRegArea(r, nil) * unitDistToKm * unitDistToKm
-		return int(regArea * m.arableLandFunc(r) * 10) // 10 people per km^2
-	}
-
 	for r := range m.SoilExhaustion {
 		if tar := m.Tribes.GetAt(r); tar != nil {
-			maxPop := float64(calcMaxPopPerRegion(r))
-			m.SoilExhaustion[r] += float64(tar.Population) / maxPop
+			maxPop := float64(m.calcMaxPopPerRegion(r))
+			if maxPop > 0 {
+				m.SoilExhaustion[r] += float64(tar.Population) / maxPop
+			} else {
+				m.SoilExhaustion[r] = 1.0
+			}
 			if m.SoilExhaustion[r] > 1.0 {
 				m.SoilExhaustion[r] = 1.0
 			}
@@ -117,12 +116,23 @@ func (m *Civ) updateResourceExhaustion() {
 
 // checkIfSplit returns true if the tribe should split.
 func (m *Civ) checkIfSplit(t *Tribe, nDays int) bool {
-	return t.Population > 150 && rand.Intn(1000)*nDays < t.Population
+	if t.Population <= 150 {
+		return false
+	}
+	prob := (float64(t.Population) / 1000.0) * (float64(nDays) / 365.0) * 0.25
+	return m.Rand.Float64() < prob
 }
 
 // checkIfSettle returns true if the tribe should settle.
 func (m *Civ) checkIfSettle(t *Tribe, nDays int) bool {
-	return t.Settling || t.Population > 200 && rand.Intn(100)*nDays < 10
+	if t.Settling {
+		return true
+	}
+	if t.Population <= 200 {
+		return false
+	}
+	prob := 0.1 * (float64(nDays) / 365.0)
+	return m.Rand.Float64() < prob
 }
 
 func (m *Civ) completeSettle(t *Tribe) {
@@ -189,7 +199,7 @@ func (m *Civ) hasPopulatedCity(r int) bool {
 	return m.GetCity(r) != nil && m.GetCity(r).Population > 0
 }
 
-func (m *Civ) findSettleRegion(t *Tribe, navCache *civ.NavCache) bool {
+func (m *Civ) findSettleRegion(t *Tribe, navCache *NavCache) bool {
 	// Find a suitable region within a certain radius.
 	// We'll do it brute force for now.
 	maxRadius := rand.Float64() * 2000.0 / unitDistToKm // km
@@ -210,7 +220,7 @@ func (m *Civ) findSettleRegion(t *Tribe, navCache *civ.NavCache) bool {
 
 type findSettleOpt func(m *Civ, r int) (float64, bool)
 
-func optCultureType(cultureType civ.CultureType) findSettleOpt {
+func optCultureType(cultureType CultureType) findSettleOpt {
 	return func(m *Civ, r int) (float64, bool) {
 		if m.cultureFunc(r) != cultureType {
 			return -1.0, false
@@ -289,23 +299,22 @@ func (m *Civ) migrateTribes(nDays int) {
 		// Check if we randomly split the tribe.
 		if m.checkIfSplit(t, nDays) {
 			// Get an empty neighbor region.
+			elevs := m.Elevation.GetValues()
 			neighbors := m.R_circulate_r(nil, t.RegionID)
 			emptyNeighbors := make([]int, 0, len(neighbors))
 			for _, nb := range neighbors {
-				if m.Tribes.GetIDAt(nb) == -1 {
+				if elevs[nb] > 0 && m.Tribes.GetIDAt(nb) == -1 {
 					emptyNeighbors = append(emptyNeighbors, nb)
 				}
 			}
 			if len(emptyNeighbors) == 0 {
-				// No empty neighbors, so we have to kill the tribe.
-				log.Printf("tribe %d has been killed as there are no empty neighbors", t.ID)
 				continue
 			}
-			// Random split.
+			// Random split onto a habitable land neighbor.
+			targetNb := emptyNeighbors[m.Rand.Intn(len(emptyNeighbors))]
 			newTr := t.Split(m, t.Population/2)
-			// Move the new tribe to the empty neighbor region.
-			m.Tribes.PlaceObjectAt(newTr, emptyNeighbors[rand.Intn(len(emptyNeighbors))])
-			log.Printf("tribe %d has split into two tribes", t.ID)
+			newTr.RegionID = targetNb
+			m.Tribes.PlaceObjectAt(newTr, targetNb)
 		}
 	}
 
@@ -333,7 +342,7 @@ func (m *Civ) migrateTribes(nDays int) {
 
 	// Create a navigation cache for navigating around other tribes.
 	// This will be used to find alternative routes if the direct path is blocked.
-	navCache := civ.NewNavCache(m.Geo, func(from, to *civ.NavTile, cost float64) (float64, bool) {
+	navCache := NewNavCache(m.Geo, func(from, to *NavTile, cost float64) (float64, bool) {
 		if dstT := finalLocations[to.ID]; dstT != nil && dstT != currentTribe {
 			return 0, false
 		}
@@ -349,7 +358,7 @@ func (m *Civ) migrateTribes(nDays int) {
 		for _, t := range toRelocate {
 			var nextRegion int
 
-			if t.Settling {
+			if t.Settling && t.Path != nil {
 				// If we are settling, we check if the next region in the path is available
 				// for us to move to.
 				nextRegion = t.Path.Peek()
@@ -613,6 +622,7 @@ func (m *Civ) handleTribeDisplacement(t *Tribe) {
 	// If the tribe is displaced, it loses some population and its path is disrupted.
 	losses := int(float64(t.Population) * 0.1)
 	t.Population -= losses
-	t.Path = nil // Dislodge the tribe.
+	t.Path = nil
+	t.Settling = false
 	m.History.AddEvent("Displacement", fmt.Sprintf("Tribe %d has been displaced and lost %d people.", t.ID, losses), t.Ref())
 }

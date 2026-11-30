@@ -54,7 +54,7 @@
       geocoder: false,
       fullscreenButton: false,
       imageryProvider: new Cesium.UrlTemplateImageryProvider({
-        url: `http://localhost:3333/tiles/{z}/{x}/{reverseY}?rivers=true&shadows=true&aspectshadows=true&d=0`, //
+        url: `/tiles/{z}/{x}/{reverseY}?rivers=true&shadows=true&aspectshadows=true&d=0`, //
         minimumLevel: 1,
         maximumLevel: 20,
         tileHeight: 256,
@@ -63,7 +63,7 @@
       }),
       /*
       terrainProvider: new Cesium.CesiumTerrainProvider({
-        url: `http://localhost:3333/terrain3d/`,
+        url: `/terrain3d/`,
         hasVertexNormals: false,
         requestVertexNormals: false,
         requestMetadata: false,
@@ -82,7 +82,7 @@
           return new Promise(function (resolve, reject) {
             // load heightmap data from a server
             // Invert the y coordinate
-            var url = 'http://localhost:3333/terrain/' + lev + '/' + xx + '/' + reverseY;
+            var url = '/terrain/' + lev + '/' + xx + '/' + reverseY;
             var xhr = new XMLHttpRequest();
             xhr.open('GET', url, true);
             xhr.responseType = 'arraybuffer';
@@ -108,7 +108,7 @@
       timeline: false,
     })
     var geoSource = new Cesium.GeoJsonDataSource("cities");
-    geoSource.load('http://localhost:3333/geojson_cities/1/1/1/1/1', {
+    geoSource.load('/geojson_cities/1/1/1/1/1', {
       stroke: Cesium.Color.HOTPINK,
       fill: Cesium.Color.PINK,
       strokeWidth: 3,
@@ -141,7 +141,7 @@
       prevZoomURL = params;
 
       // the camera stopped moving
-      geoSource.load('http://localhost:3333/geojson_cities/' + params, {
+      geoSource.load('/geojson_cities/' + params, {
         stroke: Cesium.Color.HOTPINK,
         fill: Cesium.Color.PINK,
         strokeWidth: 3,

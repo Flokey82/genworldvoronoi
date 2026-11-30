@@ -3,7 +3,6 @@ package genworldvoronoi
 import (
 	"bytes"
 	"encoding/binary"
-	"log"
 	"math"
 
 	"github.com/Flokey82/genworldvoronoi/geo"
@@ -13,148 +12,63 @@ import (
 
 var byteorder = binary.LittleEndian
 
+// GetHeightMapTile renders a 256x256 little-endian uint16 heightmap tile
+// (height in 1/5 meter units above -1000m) for the given TMS tile coordinates.
 func (m *Map) GetHeightMapTile(x, y, zoom int) []byte {
-	// The tiles are 65x65 vertices and overlap their neighbors at their edges.
-	// In other words, at the root, the eastern-most column of heights in the western
-	// tile is identical to the western-most column of heights in the eastern tile.
+	const (
+		height = 256
+		width  = 256
+	)
 
-	// The first and most important part of the file is a simple array of 16-bit,
-	// little-endian, integer heights arranged from north to south and from west to east
-	// - the first 2 bytes are the height in the northwest corner, and the next 2 bytes
-	// are the height at the location just to the east of there.
-	// Each height is the number of 1/5 meter units above -1000 meters.
-	// The total size of the post data is 65 * 65 * 2 = 8450 bytes.
-
-	// Wrap the tile coordinates.
-	height := 256
-	width := 256
-
-	// Initialize the height map.
 	heightMap := make([]uint16, height*width)
 
-	// Wrap the tile coordinates.
 	x, y = wrapTileCoordinates(x, y, zoom)
-	// Calculate the bounds of the tile.
 	tbb := newTileBoundingBox(x, y, zoom)
-
-	// get the width and height of the tile in lat long.
 	la1, lo1, la2, lo2 := tbb.toLatLon()
 	tbbWidth := lo2 - lo1
 	tbbHeight := la2 - la1
-
-	// Get elevation values.
 	elevs := m.Elevation.GetValues()
 
-	calcHeightMercator := func(p1, p2, p3, p [2]float64, z1, z2, z3 float64) float64 {
-		// Convert the points to mercator.
-		p1x, p1y := latLonToPixels(p1[0], p1[1], zoom)
-		p2x, p2y := latLonToPixels(p2[0], p2[1], zoom)
-		p3x, p3y := latLonToPixels(p3[0], p3[1], zoom)
-		px, py := latLonToPixels(p[0], p[1], zoom)
+	various.KickOffChunkWorkers(height, func(startY, endY int) {
+		outTri := make([]int, 0, 8)
+		outRegs := make([]int, 0, 4)
+		for yy := startY; yy < endY; yy++ {
+			lat := la1 + float64(yy)*tbbHeight/float64(height-1)
+			rowOffset := (height - yy - 1) * width
+			for xx := 0; xx < width; xx++ {
+				lon := lo1 + float64(xx)*tbbWidth/float64(width-1)
+				px, py := latLonToPixels(lat, lon, zoom)
+				p := [2]float64{px, py}
 
-		return various.CalcHeightInTriangle([2]float64{p1x, p1y}, [2]float64{p2x, p2y}, [2]float64{p3x, p3y}, [2]float64{px, py}, z1, z2, z3)
-	}
-
-	// inTriangleMercator uses the mercator projection to determine if a point is in a triangle.
-	inTriangleMercator := func(p1, p2, p3, p [2]float64) bool {
-		// Convert the points to mercator.
-		p1x, p1y := latLonToPixels(p1[0], p1[1], zoom)
-		p2x, p2y := latLonToPixels(p2[0], p2[1], zoom)
-		p3x, p3y := latLonToPixels(p3[0], p3[1], zoom)
-		px, py := latLonToPixels(p[0], p[1], zoom)
-
-		// Now we can use the regular inTriangle function.
-		return various.IsPointInTriangle([2]float64{p1x, p1y}, [2]float64{p2x, p2y}, [2]float64{p3x, p3y}, [2]float64{px, py})
-	}
-
-	outTri := make([]int, 0, 7)
-	outRegs := make([]int, 0, 7)
-	var regs []int
-	getHeight := func(latlon [2]float64) float64 {
-		// TODO: We should use a quadtree to find the closest region.
-		// Then we circulate the region to find the triangle that
-		// contains the point.
-		minDistIndex := -1
-
-		closestReg, ok := m.RegQuadTree.FindNearestNeighbor(geoquad.Point{Lat: latlon[0], Lon: latlon[1]})
-		if !ok {
-			log.Println("no closest point found")
-			// Find the closest triangle center.
-			for tri := 0; tri < m.SphereMesh.NumTriangles; tri++ {
-				//for _, tri := range tris {
-				// for speed, we just use the euclidean distance here.
-				var dist float64
-				//if len(tris) > 1000 {
-				// convert to radians
-				dist = various.Dist2(latlon, m.TriLatLon[tri])
-				//} else {
-				//	dist = haversine(latlon[0], latlon[1], m.triLatLon[tri][0], m.triLatLon[tri][1])
-				//}
-				//log.Println("dist", dist)
-				if dist < tbbWidth*tbbHeight {
-					minDistIndex = tri
-
-					regs = m.SphereMesh.T_circulate_r(outTri, tri)
-
-					// Check if the point is inside the triangle.
-					if inTriangleMercator(m.LatLon[regs[0]], m.LatLon[regs[1]], m.LatLon[regs[2]], latlon) {
-						break
+				var hVal float64
+				if closestReg, ok := m.RegQuadTree.FindNearestNeighbor(geoquad.Point{Lat: lat, Lon: lon}); ok {
+					cReg := closestReg.Data.(int)
+					for _, tri := range m.SphereMesh.R_circulate_t(outTri, cReg) {
+						regs := m.SphereMesh.T_circulate_r(outRegs, tri)
+						p1x, p1y := latLonToPixels(m.LatLon[regs[0]][0], m.LatLon[regs[0]][1], zoom)
+						p2x, p2y := latLonToPixels(m.LatLon[regs[1]][0], m.LatLon[regs[1]][1], zoom)
+						p3x, p3y := latLonToPixels(m.LatLon[regs[2]][0], m.LatLon[regs[2]][1], zoom)
+						p1 := [2]float64{p1x, p1y}
+						p2 := [2]float64{p2x, p2y}
+						p3 := [2]float64{p3x, p3y}
+						if various.IsPointInTriangle(p1, p2, p3, p) {
+							if m.TriElevation[tri] > 0 {
+								h := various.CalcHeightInTriangle(p1, p2, p3, p, elevs[regs[0]], elevs[regs[1]], elevs[regs[2]])
+								if h > 0 {
+									hVal = 5 * geo.MaxAltitudeFactor * h
+								}
+							}
+							break
+						}
 					}
 				}
-			}
-		} else {
-			cReg := closestReg.Data.(int)
-			for _, tri := range m.SphereMesh.R_circulate_t(outTri, cReg) {
-				// Check if the point is inside the triangle.
-				regs = m.SphereMesh.T_circulate_r(outRegs, tri)
-				if inTriangleMercator(m.LatLon[regs[0]], m.LatLon[regs[1]], m.LatLon[regs[2]], latlon) {
-					minDistIndex = tri
-					break
-				}
+				heightMap[rowOffset+xx] = uint16(hVal + 1000)
 			}
 		}
+	})
 
-		// If the tri elevation is below sea level, we just return 0.
-		if minDistIndex < 0 {
-			log.Println("no triangle found")
-			return 0
-		}
-		if m.TriElevation[minDistIndex] <= 0 {
-			return 0
-		}
-		// Now we measure the distance of each point in the triangle from the point
-		// and use their respektive weights to calculate the height.
-		height := calcHeightMercator(m.LatLon[regs[0]], m.LatLon[regs[1]], m.LatLon[regs[2]], latlon, elevs[regs[0]], elevs[regs[1]], elevs[regs[2]])
-		// Reverse lat and long.
-		// height := calcHeight(m.LatLon[regs[0]][0], m.LatLon[regs[0]][1], m.Elevation[regs[0]], m.LatLon[regs[1]][0], m.LatLon[regs[1]][1], m.Elevation[regs[1]], m.LatLon[regs[2]][0], m.LatLon[regs[2]][1], m.Elevation[regs[2]], latlon[0], latlon[1])
-
-		if height <= 0 {
-			return 0
-		}
-		return 5 * geo.MaxAltitudeFactor * height
-	}
-
-	// Get the lat long of each point in the tile, but we skip every second point
-	// and duplicate the last point.
-	for yy := 0; yy < height; yy++ {
-		for xx := 0; xx < width; xx++ {
-			pLatLon := [2]float64{
-				la1 + float64(yy)*tbbHeight/float64(height-1),
-				lo1 + float64(xx)*tbbWidth/float64(width-1),
-			}
-			// Get the height of the point.
-			hei := getHeight(pLatLon) + 1000
-			heightMap[(height-yy-1)*width+xx] = uint16(hei)
-		}
-	}
-
-	buf := bytes.NewBuffer(nil)
-
-	// Write the height map.
-	if err := binary.Write(buf, byteorder, heightMap); err != nil {
-		panic(err)
-	}
-
+	buf := bytes.NewBuffer(make([]byte, 0, height*width*2))
+	_ = binary.Write(buf, byteorder, heightMap)
 	return buf.Bytes()
 }
 
@@ -211,36 +125,43 @@ func (m *Map) Get3DTile(x, y, zoom int) *Tile3D {
 	uBuffer := make([]int64, t3d.Vertex.VertexCount)
 	vBuffer := make([]int64, t3d.Vertex.VertexCount)
 	heightBuffer := make([]int64, t3d.Vertex.VertexCount)
+	elevRange := maxElev - minElev
 	for i, r := range regionsInBounds {
-		// The horizontal coordinate of the vertex in the tile.
-		// - When the u value is 0, the vertex is on the Western edge of the tile.
-		// - When the value is 32767, the vertex is on the Eastern edge of the tile.
-		// - For other values, the vertex's longitude is a linear interpolation between
-		// the longitudes of the Western and Eastern edges of the tile.
-		uBuffer[i] = int64((m.LatLon[r][1] - lo1) / (lo2 - lo1) * 32767)
-
-		// The vertical coordinate of the vertex in the tile.
-		// - When the v value is 0, the vertex is on the Southern edge of the tile.
-		// - When the value is 32767, the vertex is on the Northern edge of the tile.
-		// - For other values, the vertex's latitude is a linear interpolation between
-		// the latitudes of the Southern and Northern edges of the tile.
-		vBuffer[i] = int64((m.LatLon[r][0] - la1) / (la2 - la1) * 32767)
-
-		// The height of the vertex in the tile.
-		// - When the height value is 0, the vertex's height is equal to the minimum
-		// height within the tile, as specified in the tile's header.
-		// - When the value is 32767, the vertex's height is equal to the maximum height
-		// within the tile.
-		// - For other values, the vertex's height is a linear interpolation between the
-		// minimum and maximum heights.
-		heightBuffer[i] = int64((elevs[r] - minElev) / (maxElev - minElev) * 32767)
+		u := int64((m.LatLon[r][1] - lo1) / (lo2 - lo1) * 32767)
+		if u < 0 {
+			u = 0
+		} else if u > 32767 {
+			u = 32767
+		}
+		v := int64((m.LatLon[r][0] - la1) / (la2 - la1) * 32767)
+		if v < 0 {
+			v = 0
+		} else if v > 32767 {
+			v = 32767
+		}
+		var h int64
+		if elevRange > 0 {
+			h = int64((elevs[r] - minElev) / elevRange * 32767)
+			if h < 0 {
+				h = 0
+			} else if h > 32767 {
+				h = 32767
+			}
+		}
+		uBuffer[i] = u
+		vBuffer[i] = v
+		heightBuffer[i] = h
 	}
 
-	// Zig-zag encode the values.
+	// Delta + zig-zag encode U, V, and Height per quantized-mesh-1.0 specification.
+	var prevU, prevV, prevH int64
 	for i := 0; i < int(t3d.Vertex.VertexCount); i++ {
-		t3d.Vertex.U[i] = uint16(zigZagEncode(uBuffer[i]))
-		t3d.Vertex.V[i] = uint16(zigZagEncode(vBuffer[i]))
-		t3d.Vertex.Height[i] = uint16(zigZagEncode(heightBuffer[i]))
+		t3d.Vertex.U[i] = uint16(zigZagEncode(uBuffer[i] - prevU))
+		t3d.Vertex.V[i] = uint16(zigZagEncode(vBuffer[i] - prevV))
+		t3d.Vertex.Height[i] = uint16(zigZagEncode(heightBuffer[i] - prevH))
+		prevU = uBuffer[i]
+		prevV = vBuffer[i]
+		prevH = heightBuffer[i]
 	}
 
 	// Build up an region to index map.

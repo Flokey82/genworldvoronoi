@@ -1,7 +1,6 @@
 package civ2
 
 import (
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/go_gens/genlanguage"
 )
 
@@ -9,7 +8,7 @@ import (
 type Culture struct {
 	ID       int                   // Region where the culture originates
 	Name     string                // Name of the culture
-	Type     civ.CultureType       // Type of the culture
+	Type     CultureType       // Type of the culture
 	Language *genlanguage.Language // Language of the culture
 	Religion *Religion             // Religion of the culture
 	Skills   []*Skill              // Skills developed by the culture
@@ -20,11 +19,11 @@ func (c Culture) GetID() int {
 	return c.ID
 }
 
-func (c *Culture) Ref() civ.ObjectReference {
-	return civ.ObjectReference{ID: c.ID, Type: civ.ObjectTypeCulture}
+func (c *Culture) Ref() ObjectReference {
+	return ObjectReference{ID: c.ID, Type: ObjectTypeCulture}
 }
 
-func (m *Civ) newCulture(id int, lang *genlanguage.Language, t civ.CultureType) *Culture {
+func (m *Civ) newCulture(id int, lang *genlanguage.Language, t CultureType) *Culture {
 	c := &Culture{
 		ID:       id,
 		Name:     lang.MakeName(),
@@ -37,12 +36,7 @@ func (m *Civ) newCulture(id int, lang *genlanguage.Language, t civ.CultureType) 
 }
 
 func (m *Civ) GetCulture(id int) *Culture {
-	for _, c := range m.Cultures.Objects {
-		if c.ID == id {
-			return c
-		}
-	}
-	return nil
+	return m.Cultures.Get(id)
 }
 
 func (c *Culture) Fork(newID int) *Culture {

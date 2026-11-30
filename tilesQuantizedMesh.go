@@ -38,7 +38,7 @@ func (t *Tile3D) Write(w *bytes.Buffer) error {
 	}
 	// Make sure to add padding bytes if necessary so we are 2 byte aligned if
 	// we use 16 bit indices and 4 byte aligned if we use 32 bit indices.
-	if t.Vertex.VertexCount > 65535 {
+	if t.Vertex.VertexCount > 65536 {
 		if rem := len(w.Bytes()) % 4; rem != 0 {
 			w.Write(make([]byte, 4-rem))
 		}
@@ -56,11 +56,16 @@ func (t *Tile3D) Write(w *bytes.Buffer) error {
 	return nil
 }
 
+// tile2xyz converts TMS/WebMercator tile center coordinates to WGS84 ECEF (meters).
 func tile2xyz(x, y, zoom int) (float64, float64, float64) {
+	const wgs84Radius = 6378137.0
 	n := math.Pow(2, float64(zoom))
-	lon := float64(x)/n*360.0 - 180.0
-	lat := math.Atan(math.Sinh(math.Pi * (1 - 2*float64(y)/n)))
-	return lon, lat, 0
+	lonRad := ((float64(x)+0.5)/n*360.0 - 180.0) * math.Pi / 180.0
+	latRad := math.Atan(math.Sinh(math.Pi * (1 - 2*(float64(y)+0.5)/n)))
+	cosLat := math.Cos(latRad)
+	return wgs84Radius * cosLat * math.Cos(lonRad),
+		wgs84Radius * cosLat * math.Sin(lonRad),
+		wgs84Radius * math.Sin(latRad)
 }
 
 type QuantizedMeshHeader struct {
@@ -154,24 +159,32 @@ type IndexData struct {
 	Indices []uint32 // [triangleCount * 3]uint32
 }
 
+// Write encodes triangle indices using quantized-mesh-1.0 high-water-mark encoding.
 func (id *IndexData) Write(w io.Writer, vertexCount uint32) error {
 	if err := binary.Write(w, byteorder, id.TriangleCount); err != nil {
 		return err
 	}
+	var highest uint32
 	if vertexCount > 65536 {
-		if err := binary.Write(w, byteorder, id.Indices); err != nil {
-			return err
-		}
-	} else {
-		indices16 := make([]uint16, len(id.Indices))
+		encoded := make([]uint32, len(id.Indices))
 		for i, v := range id.Indices {
-			indices16[i] = uint16(v)
+			code := highest - v
+			encoded[i] = code
+			if code == 0 {
+				highest++
+			}
 		}
-		if err := binary.Write(w, byteorder, indices16); err != nil {
-			return err
+		return binary.Write(w, byteorder, encoded)
+	}
+	indices16 := make([]uint16, len(id.Indices))
+	for i, v := range id.Indices {
+		code := highest - v
+		indices16[i] = uint16(code)
+		if code == 0 {
+			highest++
 		}
 	}
-	return nil
+	return binary.Write(w, byteorder, indices16)
 }
 
 // Following the triangle indices is four more lists of indices:

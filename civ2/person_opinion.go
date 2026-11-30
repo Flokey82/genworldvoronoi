@@ -2,11 +2,7 @@ package civ2
 
 import (
 	"sort"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
-
-type Event = civ.Event
 
 type Opinions struct {
 	Opinions map[*Person]*Opinion

@@ -178,10 +178,10 @@ func (m *Civ) recalcEmpiresTerritoriesBounded() {
 	maxElev := m.Elevation.Max
 	biomeWeight := m.getTerritoryBiomeWeightFunc()
 
-	var outReg []int
+	outReg := make([]int, 0, 8)
 	for queue.Len() > 0 {
 		current := heap.Pop(&queue).(*geo.QueueEntry)
-		
+
 		region := current.Destination
 		cost := current.Score
 		eID := current.Origin
@@ -205,7 +205,8 @@ func (m *Civ) recalcEmpiresTerritoriesBounded() {
 			}
 		}
 
-		for _, nb := range m.SphereMesh.R_circulate_r(outReg, region) {
+		outReg = m.SphereMesh.R_circulate_r(outReg[:0], region)
+		for _, nb := range outReg {
 			if elevs[nb] <= 0 {
 				continue // For organic growth, don't auto-cross water
 			}

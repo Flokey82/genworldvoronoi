@@ -5,8 +5,6 @@ import (
 	"math/rand"
 	"strings"
 	"time"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/go_gens/genlanguage"
 	"github.com/Flokey82/go_gens/genstory"
 	"github.com/Flokey82/go_gens/genstory/genbooks"
@@ -30,10 +28,10 @@ func (m *Civ) NewArtifact(name string) *Artifact {
 }
 
 // Ref returns the object reference of the artifact.
-func (a *Artifact) Ref() civ.ObjectReference {
-	return civ.ObjectReference{
+func (a *Artifact) Ref() ObjectReference {
+	return ObjectReference{
 		ID:   a.ID,
-		Type: civ.ObjectTypeArtifact,
+		Type: ObjectTypeArtifact,
 	}
 }
 

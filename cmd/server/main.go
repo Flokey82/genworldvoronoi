@@ -3,18 +3,71 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"image"
 	"image/png"
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/Flokey82/genworldvoronoi"
+	"github.com/Flokey82/genworldvoronoi/civ2"
 	"github.com/gorilla/mux"
 )
 
-var worldmap *genworldvoronoi.Map
+var (
+	worldmap  *genworldvoronoi.Map
+	worldMu   sync.RWMutex
+	tileCache = newTilePNGCache(512)
+)
+
+type tilePNGCache struct {
+	mu      sync.RWMutex
+	entries map[string][]byte
+	order   []string
+	maxSize int
+}
+
+func newTilePNGCache(maxSize int) *tilePNGCache {
+	return &tilePNGCache{
+		entries: make(map[string][]byte, maxSize),
+		maxSize: maxSize,
+	}
+}
+
+func (c *tilePNGCache) get(key string) ([]byte, bool) {
+	c.mu.RLock()
+	v, ok := c.entries[key]
+	c.mu.RUnlock()
+	return v, ok
+}
+
+func (c *tilePNGCache) put(key string, val []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; exists {
+		c.entries[key] = val
+		return
+	}
+	if len(c.order) >= c.maxSize {
+		evict := c.order[0]
+		c.order = c.order[1:]
+		delete(c.entries, evict)
+	}
+	c.entries[key] = val
+	c.order = append(c.order, key)
+}
+
+func (c *tilePNGCache) clear() {
+	c.mu.Lock()
+	c.entries = make(map[string][]byte, c.maxSize)
+	c.order = nil
+	c.mu.Unlock()
+}
 
 var (
 	seed                    int64   = 12345
@@ -120,12 +173,26 @@ func main() {
 	router.HandleFunc("/set_hour_of_day/{t}", setHourOfDayHandler)
 	router.HandleFunc("/tick_century", tickCenturyHandler)
 	router.HandleFunc("/tick_year", tickYearHandler)
+	router.HandleFunc("/tick_day", tickDayHandler)
+	router.HandleFunc("/api/weather", apiWeatherHandler)
+	router.HandleFunc("/api/people", apiPeopleHandler)
+	router.HandleFunc("/api/people/{id}", apiPersonDetailHandler)
+	router.HandleFunc("/api/events", apiEventsHandler)
 	if useGlobe {
 		router.PathPrefix("/").Handler(http.FileServer(http.Dir("static_cesium")))
 	} else {
 		router.PathPrefix("/").Handler(http.FileServer(http.Dir("static")))
 	}
-	log.Fatal(http.ListenAndServe(":3333", router))
+	srv := &http.Server{
+		Addr:              ":3333",
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	log.Println("Listening on http://localhost:3333")
+	log.Fatal(srv.ListenAndServe())
 }
 
 func parseBoundingBox(req *http.Request) (la1, lo1, la2, lo2 float64, z int, err error) {
@@ -155,146 +222,179 @@ func parseBoundingBox(req *http.Request) (la1, lo1, la2, lo2 float64, z int, err
 }
 
 func geoJSONCitiesHandler(res http.ResponseWriter, req *http.Request) {
-	// Get the tile coordinates and zoom level.
 	tileLa1, tileLo1, tileLa2, tileLo2, tileZ, err := parseBoundingBox(req)
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid bounding box parameters", http.StatusBadRequest)
+		return
 	}
+	worldMu.RLock()
 	data, err := worldmap.GetGeoJSONCities(tileLa1, tileLo1, tileLa2, tileLo2, tileZ)
+	worldMu.RUnlock()
 	if err != nil {
-		panic(err)
+		http.Error(res, "failed to serialize cities", http.StatusInternalServerError)
+		return
 	}
 	res.Header().Set("Content-Type", "application/json")
 	res.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	res.Write(data)
+	_, _ = res.Write(data)
 }
 
 func geoJSONBorderHandler(res http.ResponseWriter, req *http.Request) {
-	// Get the url parameter 'd'.
 	d := req.URL.Query().Get("d")
 	if d == "" {
 		d = "0"
 	}
 	displayMode, err := strconv.Atoi(d)
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid display mode", http.StatusBadRequest)
+		return
 	}
 
-	// Get the tile coordinates and zoom level.
 	tileLa1, tileLo1, tileLa2, tileLo2, tileZ, err := parseBoundingBox(req)
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid bounding box parameters", http.StatusBadRequest)
+		return
 	}
+	worldMu.RLock()
 	data, err := worldmap.GetGeoJSONBorders(tileLa1, tileLo1, tileLa2, tileLo2, tileZ, displayMode)
+	worldMu.RUnlock()
 	if err != nil {
-		panic(err)
+		http.Error(res, "failed to serialize borders", http.StatusInternalServerError)
+		return
 	}
 	res.Header().Set("Content-Type", "application/json")
 	res.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	res.Write(data)
+	_, _ = res.Write(data)
 }
 
 func tickCenturyHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.Lock()
 	for i := 0; i < 100; i++ {
 		worldmap.Tick()
 	}
+	worldMu.Unlock()
+	tileCache.clear()
 	log.Println("tickCenturyHandler")
 }
 
 func tickYearHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.Lock()
 	worldmap.Tick()
+	worldMu.Unlock()
+	tileCache.clear()
 	log.Println("tickYearHandler")
 }
 
+func tickDayHandler(res http.ResponseWriter, req *http.Request) {
+	days := 1
+	if dStr := req.URL.Query().Get("days"); dStr != "" {
+		if parsed, err := strconv.Atoi(dStr); err == nil && parsed > 0 {
+			days = parsed
+			if days > 30 {
+				days = 30
+			}
+		}
+	}
+	worldMu.Lock()
+	for i := 0; i < days; i++ {
+		worldmap.Geo.Calendar.Tick()
+	}
+	if worldmap.Geo.Weather != nil {
+		worldmap.Geo.Weather.DayOfYear = worldmap.Geo.Calendar.GetDayOfYear()
+		worldmap.Geo.TickWeather(days)
+	}
+	snap := worldmap.GetWeatherSnapshot()
+	worldMu.Unlock()
+	tileCache.clear()
+	writeJSON(res, snap)
+}
+
+func apiWeatherHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	snap := worldmap.GetWeatherSnapshot()
+	worldMu.RUnlock()
+	writeJSON(res, snap)
+}
+
 func tileHandler(res http.ResponseWriter, req *http.Request) {
-	// Get the url parameter 'd'.
 	d := req.URL.Query().Get("d")
 	if d == "" {
 		d = "0"
 	}
 	displayMode, err := strconv.Atoi(d)
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid display mode", http.StatusBadRequest)
+		return
 	}
 
-	// get the url parameter 'vectors'.
 	vectors := req.URL.Query().Get("vectors")
 	if vectors == "" {
 		vectors = "0"
 	}
 	vectorMode, err := strconv.Atoi(vectors)
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid vector mode", http.StatusBadRequest)
+		return
 	}
 
-	// get the url parameter 'rivers'.
-	rivers := req.URL.Query().Get("rivers")
-	if rivers == "" {
-		rivers = "false"
-	}
+	rivers := req.URL.Query().Get("rivers") == "true"
+	trade := req.URL.Query().Get("trade") == "true"
+	lakes := req.URL.Query().Get("lakes") == "true"
+	shadows := req.URL.Query().Get("shadows") == "true"
+	aspectshadows := req.URL.Query().Get("aspectshadows") == "true"
 
-	// get the url parameter 'trade'.
-	trade := req.URL.Query().Get("trade")
-	if trade == "" {
-		trade = "false"
-	}
-
-	// get the url parameter 'lakes'.
-	lakes := req.URL.Query().Get("lakes")
-	if lakes == "" {
-		lakes = "false"
-	}
-
-	// get the url parameter 'shadows'.
-	shadows := req.URL.Query().Get("shadows")
-	if shadows == "" {
-		shadows = "false"
-	}
-
-	// get the url parameter 'aspectshadows'.
-	aspectshadows := req.URL.Query().Get("aspectshadows")
-	if aspectshadows == "" {
-		aspectshadows = "false"
-	}
-
-	// Get the tile coordinates and zoom level.
 	vars := mux.Vars(req)
 	tileX, err := strconv.Atoi(vars["x"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid x coordinate", http.StatusBadRequest)
+		return
 	}
 	tileY, err := strconv.Atoi(vars["y"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid y coordinate", http.StatusBadRequest)
+		return
 	}
 	tileZ, err := strconv.Atoi(vars["z"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid z coordinate", http.StatusBadRequest)
+		return
 	}
 
-	// Get the tile image.
-	img := worldmap.GetTile(tileX, tileY, tileZ, displayMode, vectorMode, rivers == "true", trade == "true", lakes == "true", shadows == "true", aspectshadows == "true")
-	writeImage(res, &img)
+	cacheKey := fmt.Sprintf("%d/%d/%d/%d/%d/%t/%t/%t/%t/%t", tileZ, tileX, tileY, displayMode, vectorMode, rivers, trade, lakes, shadows, aspectshadows)
+	if cached, ok := tileCache.get(cacheKey); ok {
+		res.Header().Set("Content-Type", "image/png")
+		res.Header().Set("Content-Length", strconv.Itoa(len(cached)))
+		_, _ = res.Write(cached)
+		return
+	}
+
+	worldMu.RLock()
+	img := worldmap.GetTile(tileX, tileY, tileZ, displayMode, vectorMode, rivers, trade, lakes, shadows, aspectshadows)
+	worldMu.RUnlock()
+
+	pngBytes, err := encodePNG(img)
+	if err != nil {
+		http.Error(res, "failed to encode tile", http.StatusInternalServerError)
+		return
+	}
+	tileCache.put(cacheKey, pngBytes)
+	res.Header().Set("Content-Type", "image/png")
+	res.Header().Set("Content-Length", strconv.Itoa(len(pngBytes)))
+	_, _ = res.Write(pngBytes)
 }
 
-// writeImage writes the image to the response writer.
-func writeImage(w http.ResponseWriter, img *image.Image) {
+func encodePNG(img image.Image) ([]byte, error) {
 	buffer := new(bytes.Buffer)
-	if err := png.Encode(buffer, *img); err != nil {
-		log.Println("unable to encode image.")
+	if err := png.Encode(buffer, img); err != nil {
+		return nil, err
 	}
-
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Content-Length", strconv.Itoa(len(buffer.Bytes())))
-	if _, err := w.Write(buffer.Bytes()); err != nil {
-		log.Println("unable to write image.")
-	}
+	return buffer.Bytes(), nil
 }
 
 const layerJson = `{
 	"tilejson": "2.1.0",
-	"name": "MDT_Navarra_2014_5m-epsg25830",
-	"description": "",
+	"name": "genworldvoronoi",
+	"description": "Procedural Voronoi planetary terrain",
 	"version": "1.1.0",
 	"format": "quantized-mesh-1.0",
 	"attribution": "",
@@ -303,145 +403,203 @@ const layerJson = `{
 	"minzoom": 1,
 	"maxzoom": 16,
 	"projection": "EPSG:3857",
-	"bounds": [ -180.00, -90.00, 0.00, 90.00 ],
-    "available" : [
-        [
-            {
-                "startX" : 0,
-                "startY" : 0,
-                "endX" : 1,
-                "endY" : 0
-            }
-        ],
-        [
-            {
-                "startX" : 0,
-                "startY" : 0,
-                "endX" : 3,
-                "endY" : 1
-            }
-        ]
-    ]
-  }`
+	"bounds": [ -180.00, -90.00, 180.00, 90.00 ],
+	"available" : [
+		[
+			{
+				"startX" : 0,
+				"startY" : 0,
+				"endX" : 1,
+				"endY" : 0
+			}
+		],
+		[
+			{
+				"startX" : 0,
+				"startY" : 0,
+				"endX" : 3,
+				"endY" : 1
+			}
+		]
+	]
+}`
 
-func tile3dJSONHandler(res http.ResponseWriter, req *http.Request) {
-	buf := bytes.NewBuffer([]byte(layerJson))
-	// GZIP the data.
+func writeGzippedBinary(res http.ResponseWriter, raw []byte) {
 	var b bytes.Buffer
 	w := gzip.NewWriter(&b)
-	if _, err := w.Write(buf.Bytes()); err != nil {
-		panic(err)
+	if _, err := w.Write(raw); err != nil {
+		http.Error(res, "compression failed", http.StatusInternalServerError)
+		return
 	}
 	if err := w.Close(); err != nil {
-		panic(err)
+		http.Error(res, "compression close failed", http.StatusInternalServerError)
+		return
 	}
-
-	// Set the headers and write the data.
 	data := b.Bytes()
 	res.Header().Set("Content-Type", "application/octet-stream")
 	res.Header().Set("Content-Encoding", "gzip")
 	res.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	res.Header().Set("Access-Control-Allow-Origin", "*")
 	res.Header().Set("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept")
-	res.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	res.Write(data)
+	res.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	_, _ = res.Write(data)
+}
+
+func tile3dJSONHandler(res http.ResponseWriter, req *http.Request) {
+	writeGzippedBinary(res, []byte(layerJson))
 }
 
 func setHourOfDayHandler(res http.ResponseWriter, req *http.Request) {
-	log.Println("setHourOfDayHandler")
-	// Get the url parameter 't'.
 	vars := mux.Vars(req)
 	t := vars["t"]
-	log.Println("t:", t)
 	if t == "" {
 		t = "12"
 	}
 	hourOfDay, err := strconv.ParseFloat(t, 64)
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid hour of day", http.StatusBadRequest)
+		return
 	}
+	worldMu.Lock()
 	worldmap.Geo.SetHourOfDay(hourOfDay)
+	worldMu.Unlock()
+	tileCache.clear()
 }
 
 func tile3dHandler(res http.ResponseWriter, req *http.Request) {
-	// Get the tile coordinates and zoom level.
 	vars := mux.Vars(req)
 	tileX, err := strconv.Atoi(vars["x"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid x coordinate", http.StatusBadRequest)
+		return
 	}
 	tileY, err := strconv.Atoi(vars["y"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid y coordinate", http.StatusBadRequest)
+		return
 	}
 	tileZ, err := strconv.Atoi(vars["z"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid z coordinate", http.StatusBadRequest)
+		return
 	}
 
-	// Get the tile image.
+	worldMu.RLock()
 	t3d := worldmap.Get3DTile(tileX, tileY, tileZ)
+	worldMu.RUnlock()
+
 	buf := bytes.NewBuffer(nil)
 	if err := t3d.Write(buf); err != nil {
-		panic(err)
+		http.Error(res, "failed to serialize 3d tile", http.StatusInternalServerError)
+		return
 	}
-	// GZIP the data.
-	var b bytes.Buffer
-	w := gzip.NewWriter(&b)
-	if _, err := w.Write(buf.Bytes()); err != nil {
-		panic(err)
-	}
-	if err := w.Close(); err != nil {
-		panic(err)
-	}
-
-	// Set the headers and write the data.
-	data := b.Bytes()
-	res.Header().Set("Content-Type", "application/octet-stream")
-	res.Header().Set("Content-Encoding", "gzip")
-	res.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	res.Header().Set("Access-Control-Allow-Origin", "*")
-	res.Header().Set("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept")
-	res.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	res.Write(data)
+	writeGzippedBinary(res, buf.Bytes())
 }
 
 func tileHeightMapHandler(res http.ResponseWriter, req *http.Request) {
-	// Get the tile coordinates and zoom level.
 	vars := mux.Vars(req)
 	tileX, err := strconv.Atoi(vars["x"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid x coordinate", http.StatusBadRequest)
+		return
 	}
 	tileY, err := strconv.Atoi(vars["y"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid y coordinate", http.StatusBadRequest)
+		return
 	}
 	tileZ, err := strconv.Atoi(vars["z"])
 	if err != nil {
-		panic(err)
+		http.Error(res, "invalid z coordinate", http.StatusBadRequest)
+		return
 	}
 
-	// Get the tile image.
+	worldMu.RLock()
 	dat := worldmap.GetHeightMapTile(tileX, tileY, tileZ)
+	worldMu.RUnlock()
+	writeGzippedBinary(res, dat)
+}
 
-	// GZIP the data.
-	var b bytes.Buffer
-	w := gzip.NewWriter(&b)
-	if _, err := w.Write(dat); err != nil {
-		panic(err)
+func writeJSON(res http.ResponseWriter, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		http.Error(res, "json encoding failed", http.StatusInternalServerError)
+		return
 	}
-	if err := w.Close(); err != nil {
-		panic(err)
-	}
-
-	// Set the headers and write the data.
-	data := b.Bytes()
-	res.Header().Set("Content-Type", "application/octet-stream")
-	res.Header().Set("Content-Encoding", "gzip")
+	res.Header().Set("Content-Type", "application/json")
 	res.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	res.Header().Set("Access-Control-Allow-Origin", "*")
-	res.Header().Set("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept")
-	res.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-	res.Write(data)
+	_, _ = res.Write(data)
+}
+
+func apiPeopleHandler(res http.ResponseWriter, req *http.Request) {
+	q := civ2.PersonQuery{
+		NameContains: req.URL.Query().Get("q"),
+		Limit:        100,
+	}
+	if aliveStr := req.URL.Query().Get("alive"); aliveStr != "" {
+		if b, err := strconv.ParseBool(aliveStr); err == nil {
+			q.Alive = &b
+		}
+	}
+	if limitStr := req.URL.Query().Get("limit"); limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 1000 {
+			q.Limit = l
+		}
+	}
+	worldMu.RLock()
+	people := worldmap.Archive.SearchPeople(q)
+	total, living, deceased, events := worldmap.Archive.Stats()
+	worldMu.RUnlock()
+	writeJSON(res, map[string]any{
+		"stats": map[string]int{
+			"total_people": total,
+			"living":       living,
+			"deceased":     deceased,
+			"total_events": events,
+		},
+		"people": people,
+	})
+}
+
+func apiPersonDetailHandler(res http.ResponseWriter, req *http.Request) {
+	id, err := strconv.Atoi(mux.Vars(req)["id"])
+	if err != nil {
+		http.Error(res, "invalid person id", http.StatusBadRequest)
+		return
+	}
+	worldMu.RLock()
+	bio, ok := worldmap.Archive.GetPersonBiography(id)
+	worldMu.RUnlock()
+	if !ok {
+		http.Error(res, "person not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(res, bio)
+}
+
+func apiEventsHandler(res http.ResponseWriter, req *http.Request) {
+	q := civ2.EventQuery{
+		Type:  req.URL.Query().Get("type"),
+		Text:  req.URL.Query().Get("q"),
+		Limit: 200,
+	}
+	if limitStr := req.URL.Query().Get("limit"); limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 2000 {
+			q.Limit = l
+		}
+	}
+	if yMinStr := req.URL.Query().Get("year_min"); yMinStr != "" {
+		if y, err := strconv.ParseInt(yMinStr, 10, 64); err == nil {
+			q.YearMin = &y
+		}
+	}
+	if yMaxStr := req.URL.Query().Get("year_max"); yMaxStr != "" {
+		if y, err := strconv.ParseInt(yMaxStr, 10, 64); err == nil {
+			q.YearMax = &y
+		}
+	}
+	worldMu.RLock()
+	events := worldmap.Archive.SearchEvents(q)
+	worldMu.RUnlock()
+	writeJSON(res, events)
 }

@@ -1,7 +1,6 @@
 package civ2
 
 import (
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 type Settlement struct {
@@ -22,7 +21,7 @@ func (s *Settlement) ToTribe(n int) *Tribe {
 			ID:              nextTribeID(),
 			Population:      n,
 			Culture:         s.Culture, // Switch to nomadic?
-			Type:            civ.ObjectTypeTribe,
+			Type:            ObjectTypeTribe,
 			Storage:         s.Storage, // TODO: We can't take everything with us.
 			GoverningPeople: s.GoverningPeople,
 			Infrastructure:    NewInfrastructure(),

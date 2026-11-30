@@ -1,8 +1,6 @@
 package civ2
 
 import (
-	"log"
-
 	"github.com/Flokey82/genbiome"
 	"github.com/Flokey82/genworldvoronoi/geo"
 )
@@ -15,7 +13,6 @@ func (m *Civ) tickCultures(nDays int) {
 	m.Cultures.ResetRegions()
 
 	// Gather seeds (where population centers are).
-	// We use the culture's origin ID as the seed point.
 	seeds := make([]int, 0, len(m.Cultures.Objects))
 	for _, c := range m.Cultures.Objects {
 		seeds = append(seeds, c.ID)
@@ -24,18 +21,14 @@ func (m *Civ) tickCultures(nDays int) {
 	// Expand cultures.
 	m.expandCultures(seeds)
 
+	// Aggregate region stats for all cultures in a single O(NumRegions) pass.
+	allStats := m.getAllCultureRegionStats()
 	for _, c := range m.Cultures.Objects {
-		m.tickCulture(c, nDays)
-
-		// Log the culture and its skills.
-		if len(c.Skills) == 0 {
-			log.Printf("Culture %s has no skills.", c.Name)
-			continue
+		stats := allStats[c.GetID()]
+		if stats == nil {
+			stats = &regionStats{numResourceType: make(map[geo.ResourceType]int)}
 		}
-		log.Printf("Culture %s has the following skills:", c.Name)
-		for _, s := range c.Skills {
-			log.Printf("  %s", s.Name)
-		}
+		m.developSkills(c, stats, nDays)
 	}
 }
 
@@ -73,11 +66,6 @@ func (m *Civ) expandCultures(seeds []int) {
 	})
 }
 
-func (m *Civ) tickCulture(c *Culture, nDays int) {
-	// Develop the culture, depending on the location.
-	m.developSkills(c, m.getRegionStats(c), nDays)
-}
-
 type regionStats struct {
 	numRegions      int                      // total number of regions
 	numRiver        int                      // number of regions with rivers
@@ -86,42 +74,38 @@ type regionStats struct {
 	numResourceType map[geo.ResourceType]int // number of regions with specific resource types
 }
 
-func (m *Civ) getRegionStats(c *Culture) *regionStats {
-	stats := &regionStats{
-		numResourceType: make(map[geo.ResourceType]int),
-	}
-	cID := c.GetID()
-	rNbs := make([]int, 0, 6)
+func (m *Civ) getAllCultureRegionStats() map[int]*regionStats {
+	result := make(map[int]*regionStats, len(m.Cultures.Objects))
+	rNbs := make([]int, 0, 8)
 	for r, rcID := range m.Cultures.Regions {
-		if rcID != cID {
+		if rcID < 0 {
 			continue
 		}
+		stats := result[rcID]
+		if stats == nil {
+			stats = &regionStats{
+				numResourceType: make(map[geo.ResourceType]int),
+			}
+			result[rcID] = stats
+		}
 		stats.numRegions++
-
-		// Check if the region has a river.
 		if m.IsRegRiver(r) {
 			stats.numRiver++
 		}
-
-		// Check if the region has a neighboring lake.
 		for _, nb := range m.R_circulate_r(rNbs, r) {
 			if m.IsRegLake(nb) {
 				stats.numLake++
 				break
 			}
 		}
-
-		// Check if the region is coastal.
 		if m.RegCellTypes.Values[r] == geo.CellTypeCoastalLand {
 			stats.numCoastal++
 		}
-
-		// Check for each resource type.
 		for rt := geo.ResourceType(0); rt < geo.ResourceTypeMax; rt++ {
 			if m.ResourceLocations.HasType(r, rt) {
 				stats.numResourceType[rt]++
 			}
 		}
 	}
-	return stats
+	return result
 }

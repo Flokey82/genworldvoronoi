@@ -2,8 +2,6 @@ package civ2
 
 import (
 	"log"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/genworldvoronoi/geo"
 )
 
@@ -95,17 +93,17 @@ var allSkills = []*Skill{
 	SkillForging,
 }
 
-func cultureTypeToStartingSkills(t civ.CultureType) []*Skill {
+func cultureTypeToStartingSkills(t CultureType) []*Skill {
 	switch t {
-	case civ.CultureTypeWildland, civ.CultureTypeGeneric:
+	case CultureTypeWildland, CultureTypeGeneric:
 		return []*Skill{SkillGathering, SkillHunting}
-	case civ.CultureTypeRiver, civ.CultureTypeLake, civ.CultureTypeNaval:
+	case CultureTypeRiver, CultureTypeLake, CultureTypeNaval:
 		return []*Skill{SkillGathering, SkillFishing}
-	case civ.CultureTypeNomadic:
+	case CultureTypeNomadic:
 		return []*Skill{SkillHunting, SkillHerding}
-	case civ.CultureTypeHunting:
+	case CultureTypeHunting:
 		return []*Skill{SkillGathering, SkillHunting}
-	case civ.CultureTypeHighland:
+	case CultureTypeHighland:
 		return []*Skill{SkillGathering, SkillHunting, SkillHerding}
 	}
 	return nil

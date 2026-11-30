@@ -1,11 +1,13 @@
 package civ2
 
-import "github.com/Flokey82/genworldvoronoi/geo"
+import (
+	"sort"
 
-// Storage should be extensible and limited.
-// Nomadic tribes can develop and construct wagons and other means of transport.
-// Settlements can develop and construct buildings like barns or granaries.
-// Should each type of storage have its own struct and limit the type of resources it can store?
+	"github.com/Flokey82/genworldvoronoi/geo"
+)
+
+// Storage holds resource quantities for a civilization entity, optionally
+// bounded by MaxStorage (0 means unbounded).
 type Storage struct {
 	MaxStorage int
 	Resources  map[*geo.Resource]int
@@ -13,8 +15,17 @@ type Storage struct {
 
 func NewStorage() *Storage {
 	return &Storage{
-		Resources: make(map[*geo.Resource]int),
+		MaxStorage: 10000,
+		Resources:  make(map[*geo.Resource]int),
 	}
+}
+
+func (s *Storage) TotalStored() int {
+	total := 0
+	for _, c := range s.Resources {
+		total += c
+	}
+	return total
 }
 
 func (s *Storage) GetResource(res *geo.Resource) int {
@@ -23,11 +34,23 @@ func (s *Storage) GetResource(res *geo.Resource) int {
 
 func (s *Storage) AddResources(r LocalResources) {
 	for _, res := range r.Resources {
-		s.Resources[res]++
+		s.AddResource(res, 1)
 	}
 }
 
 func (s *Storage) AddResource(res *geo.Resource, count int) {
+	if count <= 0 || res == nil {
+		return
+	}
+	if s.MaxStorage > 0 {
+		avail := s.MaxStorage - s.TotalStored()
+		if avail <= 0 {
+			return
+		}
+		if count > avail {
+			count = avail
+		}
+	}
 	s.Resources[res] += count
 }
 
@@ -36,6 +59,9 @@ func (s *Storage) RemoveResource(res *geo.Resource, count int) bool {
 		return false
 	}
 	s.Resources[res] -= count
+	if s.Resources[res] <= 0 {
+		delete(s.Resources, res)
+	}
 	return true
 }
 
@@ -53,22 +79,34 @@ func (s *Storage) TakeNOfType(rType geo.ResourceType, n int) bool {
 	if !s.HasNOfType(rType, n) {
 		return false
 	}
+	// Sort matching resources by name for deterministic consumption order.
+	var matching []*geo.Resource
 	for res, c := range s.Resources {
-		if res.Type == rType {
-			if c >= n {
-				s.Resources[res] -= n
-				return true
-			}
-			n -= c
-			s.Resources[res] = 0
+		if res.Type == rType && c > 0 {
+			matching = append(matching, res)
 		}
+	}
+	sort.Slice(matching, func(i, j int) bool {
+		return matching[i].Name < matching[j].Name
+	})
+	for _, res := range matching {
+		c := s.Resources[res]
+		if c >= n {
+			s.Resources[res] -= n
+			if s.Resources[res] <= 0 {
+				delete(s.Resources, res)
+			}
+			return true
+		}
+		n -= c
+		delete(s.Resources, res)
 	}
 	return true
 }
 
 func (s *Storage) HasAnyOfType(rType geo.ResourceType) bool {
-	for res := range s.Resources {
-		if res.Type == rType {
+	for res, c := range s.Resources {
+		if res.Type == rType && c > 0 {
 			return true
 		}
 	}

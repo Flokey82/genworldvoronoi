@@ -74,16 +74,24 @@ func main() {
 	exportSVG := true
 	exportWebp := true
 	if exportPNG {
-		sp.ExportPng("test.png")
+		if err := sp.ExportPng("test.png"); err != nil {
+			log.Fatalf("ExportPng failed: %v", err)
+		}
 	}
 	if exportOBJ {
-		sp.ExportOBJ("test.obj")
+		if err := sp.ExportOBJ("test.obj"); err != nil {
+			log.Fatalf("ExportOBJ failed: %v", err)
+		}
 	}
 	if exportSVG {
-		sp.ExportSVG("test.svg")
+		if err := sp.ExportSVG("test.svg"); err != nil {
+			log.Fatalf("ExportSVG failed: %v", err)
+		}
 	}
 	if exportWebp {
-		sp.ExportWebp("test.webp")
+		if err := sp.ExportWebp("test.webp"); err != nil {
+			log.Fatalf("ExportWebp failed: %v", err)
+		}
 	}
 
 	if *memprofile != "" {

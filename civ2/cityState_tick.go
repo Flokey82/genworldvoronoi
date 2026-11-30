@@ -5,8 +5,6 @@ import (
 	"log"
 	"math"
 	"sort"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/genworldvoronoi/geo"
 )
 
@@ -82,10 +80,10 @@ func (m *Civ) recalcCityStatesTerritoriesBounded() {
 	maxElev := m.Elevation.Max
 	biomeWeight := m.getTerritoryBiomeWeightFunc()
 
-	var outReg []int
+	outReg := make([]int, 0, 8)
 	for queue.Len() > 0 {
 		current := heap.Pop(&queue).(*geo.QueueEntry)
-		
+
 		region := current.Destination
 		cost := current.Score
 		csID := current.Origin
@@ -109,7 +107,8 @@ func (m *Civ) recalcCityStatesTerritoriesBounded() {
 			}
 		}
 
-		for _, nb := range m.SphereMesh.R_circulate_r(outReg, region) {
+		outReg = m.SphereMesh.R_circulate_r(outReg[:0], region)
+		for _, nb := range outReg {
 			if elevs[nb] <= 0 {
 				continue // Organic expansion currently avoids water
 			}
@@ -200,7 +199,7 @@ func (m *Civ) foundEmpire(cs *CityState) {
 			ID:                cs.ID,
 			Name:              "Empire of " + cs.Capital.Name,
 			Culture:           cs.Culture,
-			Type:              civ.ObjectTypeEmpire,
+			Type:              ObjectTypeEmpire,
 			Storage:           NewStorage(),
 			GoverningPeople:   newGoverningPeople(),
 			Infrastructure:    NewInfrastructure(),

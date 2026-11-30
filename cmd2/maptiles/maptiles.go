@@ -402,7 +402,7 @@ func (g *Game) Draw(screen *ebiten.Image) {
 			}
 
 			if g.showSettlements {
-				settlements = append(settlements, g.getTileSettlements(xt, g.numTilesPerAxis-yt-1, zoom)...)
+				settlements = append(settlements, g.getTileSettlements(xt, yt, zoom)...)
 			}
 		}
 	}

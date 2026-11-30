@@ -50,8 +50,11 @@ const (
 	DisplayModeInsolation       = 23
 	DisplayModePopulation       = 24
 	DisplayModeSuitability      = 25
-	DisplayModeSoilExhaustion   = 26
-	DisplayModeTribes           = 27
+	DisplayModeSoilExhaustion    = 26
+	DisplayModeTribes            = 27
+	DisplayModeCloudCover        = 28
+	DisplayModeEffectiveSunlight = 29
+	DisplayModeDrought           = 30
 )
 
 // GetTile returns the image of the tile at the given coordinates and zoom level.
@@ -163,7 +166,7 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 		)
 		cb, err := colorGrad.Build()
 		if err != nil {
-			log.Fatal(err)
+			cb = colorgrad.Rainbow()
 		}
 
 		if displayMode == DisplayModeElevation { // Elevation.
@@ -187,14 +190,82 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 			}
 		} else if displayMode == DisplayModeOceanTemperature { // Ocean temperature.
 			temp := m.OceanTemperature
-			minTemp, maxTemp := utils.MinMax(temp)
+			minTemp, maxTemp := math.Inf(1), math.Inf(-1)
+			for r, t := range temp {
+				if elevs[r] <= 0 {
+					if t < minTemp {
+						minTemp = t
+					}
+					if t > maxTemp {
+						maxTemp = t
+					}
+				}
+			}
+			if math.IsInf(minTemp, 1) || maxTemp <= minTemp {
+				minTemp, maxTemp = -2.0, 32.0
+			}
 
 			// Create the color function.
 			colorFunc = func(i int, n float64) color.Color {
-				// Calculate the color of the region.
+				if elevs[i] > 0 {
+					return color.NRGBA{R: 52, G: 62, B: 56, A: 255}
+				}
 				val := (temp[i] - minTemp) / (maxTemp - minTemp)
 				return genColor(cb.At(val), math.Pow(val, 1/n))
 			}
+		}
+	case DisplayModeCloudCover:
+		// Satellite-style view: terrain/ocean underneath blended with live cloud deck.
+		clouds := m.GetLiveCloudCoverSlice()
+		maxElevs := m.Elevation.Max
+		colorFunc = func(i int, n float64) color.Color {
+			elev := elevs[i]
+			var baseR, baseG, baseB float64
+			if elev <= 0 || (m.Waterpool[i] > 0 && drawLakes) {
+				baseR, baseG, baseB = 26, 62, 134
+			} else {
+				valElev := math.Max(0, math.Min(1, elev/maxElevs))
+				bc := m.GetRegWhittakerModBiomeColor(i, 0.72+0.28*valElev)
+				baseR, baseG, baseB = float64(bc.R), float64(bc.G), float64(bc.B)
+			}
+			c := math.Max(0, math.Min(1, clouds[i]))
+			alpha := math.Pow(c, 0.85) * 0.92
+			return color.NRGBA{
+				R: uint8(baseR*(1-alpha) + 250*alpha),
+				G: uint8(baseG*(1-alpha) + 252*alpha),
+				B: uint8(baseB*(1-alpha) + 255*alpha),
+				A: 255,
+			}
+		}
+	case DisplayModeEffectiveSunlight:
+		// Cloud-modulated annual sunlight: dark overcast slate -> warm amber -> bright gold.
+		sunGrad, err := colorgrad.NewGradient().HtmlColors("#1e293b", "#3b82f6", "#eab308", "#fef08a").Build()
+		if err != nil {
+			sunGrad = colorgrad.Rainbow()
+		}
+		sun := m.EffectiveSunlight
+		colorFunc = func(i int, n float64) color.Color {
+			v := 0.0
+			if i < len(sun) {
+				v = math.Max(0, math.Min(1, sun[i]))
+			}
+			r, g, b, _ := sunGrad.At(v).RGBA()
+			return color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 255}
+		}
+	case DisplayModeDrought:
+		// Active regional drought severity overlaid cleanly on land.
+		drought := m.GetDroughtSlice()
+		droughtGrad, err := colorgrad.NewGradient().HtmlColors("#2d6a4f", "#d9ed92", "#f59e0b", "#dc2626").Build()
+		if err != nil {
+			droughtGrad = colorgrad.Rainbow()
+		}
+		colorFunc = func(i int, n float64) color.Color {
+			if elevs[i] <= 0 || (m.Waterpool[i] > 0 && drawLakes) {
+				return color.NRGBA{R: 32, G: 68, B: 132, A: 255}
+			}
+			v := math.Max(0, math.Min(1, drought[i]))
+			r, g, b, _ := droughtGrad.At(v).RGBA()
+			return color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 255}
 		}
 	default:
 		vals := m.Elevation.GetValues()
@@ -255,8 +326,6 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 
 		// Calculate the min and maxElevs elevation.
 		maxElevs := m.Elevation.Max
-		moists := m.Moisture.GetValues()
-		maxMois := m.Moisture.Max
 		minVal, maxVal := utils.MinMax(vals)
 		colorFunc = func(i int, n float64) color.Color {
 			// Calculate the color of the region.
@@ -269,10 +338,16 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 			}
 
 			// Return the biome color for land.
-			rLat := m.LatLon[i][0]
 			valElev := elev / maxElevs
-			valMois := moists[i] / maxMois
-			return geo.GetWhittakerModBiomeColor(rLat, valElev, valMois, math.Pow(val, 1/n))
+			intensity := math.Pow(val, 1/n)
+			if displayMode == DisplayModeDefault {
+				// Normalize land brightness above sea level (0..maxElev) rather than
+				// against ocean trench depths, so lowland deserts, plains, and forests
+				// render cleanly without appearing overly dark or swampy.
+				clampedElev := math.Max(0, math.Min(1, valElev))
+				intensity = 0.72 + 0.28*math.Pow(clampedElev, 0.75/n)
+			}
+			return m.GetRegWhittakerModBiomeColor(i, intensity)
 		}
 	}
 
@@ -288,7 +363,11 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 	// Calculate the bounds of the tile.
 	tbb := newTileBoundingBox(x, y, zoom)
 	la1, lo1, la2, lo2 := tbb.toLatLon()
-	latLonMargin := math.Max(20/float64(zoom), distRegionDeg*10)
+	zoomDiv := float64(zoom)
+	if zoomDiv < 1 {
+		zoomDiv = 1
+	}
+	latLonMargin := math.Max(20/zoomDiv, distRegionDeg*10)
 
 	// Calculate the bounds with margin for the tile.
 	la1Margin := la1 - latLonMargin //math.Max(-90, math.Min(90, la1-latLonMargin))
@@ -1056,10 +1135,15 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f := geojson.NewPointFeature([]float64{cLon, cLat})
 		f.SetProperty("id", c.ID)
 		f.SetProperty("name", c.Name)
-		f.SetProperty("culture", fmt.Sprintf("%s (%s)", c.Culture.Name, c.Culture.Type))
+		f.SetProperty("type", string(c.Type))
+		if c.Culture != nil {
+			f.SetProperty("culture", fmt.Sprintf("%s (%s)", c.Culture.Name, c.Culture.Type))
+		}
 		if r := m.GetReligion(c.ID); r != nil {
 			f.SetProperty("religion", r.Name)
-			f.SetProperty("deity", r.Deity.FullName())
+			if r.Deity != nil {
+				f.SetProperty("deity", r.Deity.FullName())
+			}
 		}
 		if e := m.GetEmpire(c.ID); e != nil {
 			f.SetProperty("empire", e.Name)
@@ -1069,12 +1153,20 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		}
 		f.SetProperty("population", c.Population)
 		f.SetProperty("maxpop", c.MaxPopulation)
+		f.SetProperty("agriculture", m.AgricultureScore[c.ID])
+		f.SetProperty("trade", m.GetFitnessCityDefault()(c.ID))
 		f.SetProperty("settled", maxSettled-c.Founded)
 		temperature := m.GetRegTemperature(c.ID)
 		precip := geo.MaxPrecipitation * moists[c.ID] / maxMois
 		elev := geo.MaxAltitudeFactor * elev[c.ID] / maxElev
 		f.SetProperty("biome", genbiome.WhittakerModBiomeToString(biomeFunc(c.ID))+
 			fmt.Sprintf(" (%.1f°C, %.1fdm, %.1fm)", temperature, precip, elev))
+		f.SetProperty("cloudCover", m.GetLiveCloudCover(c.ID))
+		if c.ID < len(m.EffectiveSunlight) {
+			f.SetProperty("sunlight", m.EffectiveSunlight[c.ID])
+		}
+		f.SetProperty("drought", m.GetDroughtSeverity(c.ID))
+		f.SetProperty("harvestYield", m.GetHarvestMultiplier(c.ID))
 		f.SetProperty("coordinates", fmt.Sprintf("lat %.2f, lon %.2f", cLat, cLon))
 		f.SetProperty("flavortext", m.GenerateCityFlavorText(c))
 		var sName string
@@ -1083,7 +1175,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		}
 		f.SetProperty("species", sName)
 		var msgs []string
-		hist := m.History.GetEvents(c.ID, ObjectTypeCity)
+		hist := m.History.GetEvents(c.ID, civ.ObjectTypeCity)
 
 		// Only show the last 10 events.
 		numEvents := len(hist)
@@ -1103,6 +1195,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 			}
 		}
 		f.SetProperty("reslist", resources)
+		f.SetProperty("resources", float64(len(resources)))
 
 		geoJSON.AddFeature(f)
 		numCitiesInTile++
@@ -1162,6 +1255,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 			}
 		}
 		f.SetProperty("reslist", resources)
+		f.SetProperty("resources", float64(len(resources)))
 
 		geoJSON.AddFeature(f)
 		numSettlementsInTile++
@@ -1359,4 +1453,31 @@ func (m *merc) MetersToLatLon(x, y float64) (float64, float64) {
 	lat := (y / m.originShift) * 180
 	lat = 180 / math.Pi * (2*math.Atan(math.Exp(lat*math.Pi/180)) - math.Pi/2)
 	return lat, lon
+}
+
+// WeatherSnapshot is a JSON-serializable snapshot of live synoptic weather
+// (active cyclones, extratropical storms, blizzards, droughts, and climate state).
+type WeatherSnapshot struct {
+	Year           int64              `json:"year"`
+	DayOfYear      int                `json:"day_of_year"`
+	SimDay         int                `json:"sim_day"`
+	ClimateAnomaly float64            `json:"climate_anomaly"`
+	Storms         []*geo.StormSystem `json:"storms"`
+	Droughts       []*geo.DroughtZone `json:"droughts"`
+}
+
+// GetWeatherSnapshot returns the current live synoptic weather state.
+func (m *Map) GetWeatherSnapshot() WeatherSnapshot {
+	snap := WeatherSnapshot{
+		Year:      m.Calendar.GetYear(),
+		DayOfYear: m.Calendar.GetDayOfYear(),
+	}
+	if m.Weather != nil {
+		snap.DayOfYear = m.Weather.DayOfYear
+		snap.SimDay = m.Weather.Day
+		snap.ClimateAnomaly = m.Weather.ClimateAnomaly
+		snap.Storms = m.Weather.Storms
+		snap.Droughts = m.Weather.Droughts
+	}
+	return snap
 }

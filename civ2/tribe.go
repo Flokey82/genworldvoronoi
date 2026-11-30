@@ -2,17 +2,15 @@ package civ2
 
 import (
 	"fmt"
-	"math/rand"
+	"sync/atomic"
 
 	"github.com/Flokey82/genbiome"
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
-var tribeID = 0
+var tribeID atomic.Int64
 
 func nextTribeID() int {
-	tribeID++
-	return tribeID
+	return int(tribeID.Add(1))
 }
 
 // Tribe represents a tribe in the simulation.
@@ -20,9 +18,14 @@ type Tribe struct {
 	BaseEntity
 	RegionID   int
 	Aggressive bool
-	Path       *civ.Path
+	Path       *Path
 	Settling   bool
 	Origin     *City // TODO: Improve this.
+}
+
+// GetRegionID returns the current map region occupied by the tribe.
+func (t *Tribe) GetRegionID() int {
+	return t.RegionID
 }
 
 
@@ -43,7 +46,7 @@ func (t *Tribe) ToSettlement(n int) *Settlement {
 			Name:            t.Culture.Language.MakeCityName(),
 			Population:      n,
 			Culture:         t.Culture, // TODO: Switch to sedentary culture?
-			Type:            civ.ObjectTypeSettlement,
+			Type:            ObjectTypeSettlement,
 			Storage:         t.Storage,
 			GoverningPeople: newGoverningPeople(),
 			Infrastructure:    t.Infrastructure,
@@ -71,30 +74,27 @@ func (t *Tribe) Split(m *Civ, pop int) *Tribe {
 	t.Population -= pop
 
 	c := t.Culture
-	if rand.Float64() < 0.5 {
+	if m.Rand.Float64() < 0.5 {
 		if nc := m.GetCulture(t.RegionID); nc != nil {
 			c = nc
 		}
 	}
 
-	t2 := m.NewTribe(t.RegionID, pop)
+	t2 := m.NewTribeWithCulture(t.RegionID, pop, c)
 	t2.Aggressive = t.Aggressive
-	t2.Culture = c
 	return t2
 }
 
-func (t *Tribe) SetPath(path *civ.Path) {
+func (t *Tribe) SetPath(path *Path) {
 	t.Path = path
 	if path != nil && t.Path.Peek() == t.RegionID {
 		t.Path.Next() // Skip the current region.
 	}
 }
 
-var rnbsMoveTribeToRegion = make([]int, 0, 8)
-
-func (m *Civ) navigateOneStep(t *Tribe, region int, navCache *civ.NavCache) bool {
+func (m *Civ) navigateOneStep(t *Tribe, region int, navCache *NavCache) bool {
 	// Plan the path to the neighbor region.
-	newPath := &civ.Path{
+	newPath := &Path{
 		From:  t.RegionID,
 		To:    region,
 		Steps: []int{region, t.RegionID},
@@ -104,9 +104,9 @@ func (m *Civ) navigateOneStep(t *Tribe, region int, navCache *civ.NavCache) bool
 	return true
 }
 
-func (m *Civ) navigateMultiStep(t *Tribe, region int, navCache *civ.NavCache) bool {
+func (m *Civ) navigateMultiStep(t *Tribe, region int, navCache *NavCache) bool {
 	// Plan the path to the neighbor region.
-	newPath, found := civ.PlanPath(navCache.GetTile(t.RegionID), navCache.GetTile(region))
+	newPath, found := PlanPath(navCache.GetTile(t.RegionID), navCache.GetTile(region))
 	if found {
 		t.SetPath(newPath)
 	}
@@ -128,7 +128,7 @@ func (m *Civ) pickNCradlesOfCivilization(n int, useBiome bool) []int {
 		}
 	} else {
 		validRegion = func(r, n int) bool {
-			return m.cultureFunc(r) == civ.CultureType(max(n%int(civ.CultureTypeCount), 1))
+			return m.cultureFunc(r) == CultureType(max(n%int(CultureTypeCount), 1))
 		}
 	}
 
@@ -160,10 +160,21 @@ func (m *Civ) pickNCradlesOfCivilization(n int, useBiome bool) []int {
 			}
 		}
 		if bestRegion == -1 {
-			if useBiome {
-				panic(fmt.Sprintf("no suitable region found for cradle of civilization %d", i))
-			} else {
-				panic(fmt.Sprintf("no suitable region found for cradle of civilization %d with culture %d", i, max(i%int(civ.CultureTypeCount), 1)))
+			// Fallback to any habitable land region instead of panicking on small or unusual worlds.
+			fallbackScores := m.CalcCityScoreWithDistanceField(func(r int) float64 {
+				if elevs[r] > 0 {
+					return float64(m.calcMaxPopPerRegion(r))
+				}
+				return 0.0
+			}, regDistanceC)
+			for r, s := range fallbackScores {
+				if s > bestScore {
+					bestScore = s
+					bestRegion = r
+				}
+			}
+			if bestRegion == -1 {
+				break
 			}
 		}
 		// Place a cradle at the region with the highest fitness score.

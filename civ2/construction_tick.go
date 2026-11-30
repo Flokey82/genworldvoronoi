@@ -1,42 +1,37 @@
 package civ2
 
-import (
-	"log"
-)
-
 // tickConstruction advances the current construction project.
+// Resources are paid once when starting a project (Progress == 0), then
+// construction advances proportionally to nDays and population labor.
 func (m *Civ) tickConstruction(e Constructible, nDays int) {
 	q := e.GetConstructionQueue()
 	if q == nil {
 		return
 	}
 
-	// 1. If queue is empty, try to find something to build.
 	if q.Current == nil {
 		m.tickConstructionAI(e)
 	}
-
-	// 2. Advance current project.
 	if q.Current == nil {
 		return
 	}
 
 	p := q.Current
 	storage := e.GetStorage()
-
-	// Check if we can fulfill the cost for this tick.
-	// For now, we'll assume a project takes a fixed amount of resources
-	// and we try to fulfill it daily. 
-	// TODO: Make construction speed dependent on population/labor.
-	
-	if storage.CanFulfill(p.Blueprint.Cost) {
-		storage.Fulfill(p.Blueprint.Cost)
-		p.Progress += 0.1 // 10% progress per tick for now.
-		if p.Progress >= 1.0 {
-			m.completeProject(e, p)
+	if p.Progress == 0 {
+		if !storage.CanFulfill(p.Blueprint.Cost) {
+			return
 		}
-	} else {
-		log.Printf("Entity %d: Not enough resources to continue building %s", e.GetID(), p.Blueprint.Name)
+		storage.Fulfill(p.Blueprint.Cost)
+	}
+
+	laborFactor := 1.0 + float64(e.GetPopulation())/2000.0
+	if laborFactor > 3.0 {
+		laborFactor = 3.0
+	}
+	p.Progress += 0.25 * (float64(nDays) / 365.0) * laborFactor
+	if p.Progress >= 1.0 {
+		m.completeProject(e, p)
 	}
 }
 
@@ -49,20 +44,12 @@ func (m *Civ) tickInfrastructure(e Constructible, nDays int) {
 
 	storage := e.GetStorage()
 	for _, b := range infra.Buildings {
-		// Handle upkeep.
-		if b.Upkeep != nil {
-			if !storage.Fulfill(b.Upkeep) {
-				log.Printf("Entity %d: Not enough resources for upkeep of %s", e.GetID(), b.Name)
-				continue
-			}
+		if b.Upkeep != nil && !storage.Fulfill(b.Upkeep) {
+			continue
 		}
-
-		// Handle production.
 		for _, pr := range b.Produces {
 			storage.AddResource(pr.Res, pr.Amount)
 		}
-
-		// Handle active effects.
 		if b.Effects != nil {
 			b.Effects(e, m)
 		}
@@ -72,11 +59,8 @@ func (m *Civ) tickInfrastructure(e Constructible, nDays int) {
 func (m *Civ) completeProject(e Constructible, p *Project) {
 	infra := e.GetInfrastructure()
 	infra.Buildings = append(infra.Buildings, p.Blueprint)
-	
+
 	q := e.GetConstructionQueue()
-	log.Printf("Entity %d: Completed construction of %s", e.GetID(), p.Blueprint.Name)
-	
-	// Start next project if available.
 	if len(q.Pending) > 0 {
 		q.Current = q.Pending[0]
 		q.Pending = q.Pending[1:]

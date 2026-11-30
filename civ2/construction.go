@@ -100,11 +100,16 @@ var (
 				return false
 			}
 			// Needs either stone or wood in the region.
-			return m.hasResourceAny(e.GetID(), geo.ResourceTypeStone) || m.hasResourceAny(e.GetID(), geo.ResourceTypeWood)
+			r := e.GetRegionID()
+			return m.hasResourceAny(r, geo.ResourceTypeStone) || m.hasResourceAny(r, geo.ResourceTypeWood)
 		},
 		Effects: func(e Constructible, m *Civ) {
-			// Increase defense significantly.
-			// TODO: Implement a proper defense rating in BaseEntity.
+			// Walls bolster garrison defensive power.
+			if pt, ok := e.(peopleThing); ok {
+				if mil := pt.GetMilitary(); mil != nil {
+					mil.Power += 5.0
+				}
+			}
 		},
 		Description: "Increases defense significantly.",
 	}
@@ -119,15 +124,18 @@ var (
 		},
 		Requires: func(e Constructible, m *Civ) bool {
 			// The city should have access to running water (near a river, lake, etc).
-			r := e.GetID()
+			r := e.GetRegionID()
+			if r < 0 || r >= m.SphereMesh.NumRegions {
+				return false
+			}
 			if m.Elevation.GetValues()[r] <= 0 || m.Waterpool[r] > 0 {
 				return false
 			}
-			if m.Flux.GetValues()[r] > 0.01 { // Simple river check
+			if m.Flux.GetValues()[r] > 0.01 {
 				return true
 			}
-			// If any neighbor region has a river or is oceanic or a lake, then it's fine.
-			for _, nb := range m.SphereMesh.R_circulate_r(nil, r) {
+			out := make([]int, 0, 8)
+			for _, nb := range m.SphereMesh.R_circulate_r(out, r) {
 				if m.Flux.GetValues()[nb] > 0.01 || m.Elevation.GetValues()[nb] <= 0 || m.Waterpool[nb] > 0 {
 					return true
 				}
@@ -135,8 +143,12 @@ var (
 			return false
 		},
 		Effects: func(e Constructible, m *Civ) {
-			// Provides water to the city. Increases growth and fertility.
-			// TODO: Implement a growth modifier in BaseEntity.
+			// Provides clean water: improves public satisfaction.
+			if pt, ok := e.(peopleThing); ok {
+				if g := pt.GetGoverningPeople(); g != nil {
+					g.Satisfaction.Add(0.01)
+				}
+			}
 		},
 		Description: "Provides water to the city. Increases growth and fertility.",
 	}
@@ -149,10 +161,10 @@ var (
 			},
 		},
 		Requires: func(e Constructible, m *Civ) bool {
-			return m.hasResourceAny(e.GetID(), geo.ResourceTypeStone)
+			return m.hasResourceAny(e.GetRegionID(), geo.ResourceTypeStone)
 		},
 		Produces: []ResAmount{
-			{Res: geo.ResStoneMarble, Amount: 1}, // Default to Marble for now.
+			{Res: geo.ResStoneMarble, Amount: 1},
 		},
 		Description: "Extracts stone from the region.",
 	}
@@ -166,10 +178,10 @@ var (
 			},
 		},
 		Requires: func(e Constructible, m *Civ) bool {
-			return m.hasResourceAny(e.GetID(), geo.ResourceTypeMetal)
+			return m.hasResourceAny(e.GetRegionID(), geo.ResourceTypeMetal)
 		},
 		Produces: []ResAmount{
-			{Res: geo.ResMetalIron, Amount: 1}, // Default to Iron for now.
+			{Res: geo.ResMetalIron, Amount: 1},
 		},
 		Description: "Extracts metal ores from the region.",
 	}
@@ -182,10 +194,10 @@ var (
 			},
 		},
 		Requires: func(e Constructible, m *Civ) bool {
-			return m.hasResourceAny(e.GetID(), geo.ResourceTypeWood)
+			return m.hasResourceAny(e.GetRegionID(), geo.ResourceTypeWood)
 		},
 		Produces: []ResAmount{
-			{Res: geo.ResWoodsOak, Amount: 1}, // Default to Oak for now.
+			{Res: geo.ResWoodsOak, Amount: 1},
 		},
 		Description: "Processes wood from the region.",
 	}
@@ -199,10 +211,10 @@ var (
 			},
 		},
 		Requires: func(e Constructible, m *Civ) bool {
-			return m.hasResourceAny(e.GetID(), geo.ResourceTypeGem)
+			return m.hasResourceAny(e.GetRegionID(), geo.ResourceTypeGem)
 		},
 		Produces: []ResAmount{
-			{Res: geo.ResGemsAmethyst, Amount: 1}, // Default to Amethyst for now.
+			{Res: geo.ResGemsAmethyst, Amount: 1},
 		},
 		Description: "Extracts precious gems from the region.",
 	}
@@ -215,7 +227,12 @@ var (
 			},
 		},
 		Effects: func(e Constructible, m *Civ) {
-			// Increases trade gains and wealth generation.
+			// Generates commercial tax revenue proportional to population.
+			if pt, ok := e.(peopleThing); ok {
+				if g := pt.GetGoverningPeople(); g != nil {
+					g.Gold += max(1, e.GetPopulation()/200)
+				}
+			}
 		},
 		Description: "Increases trade gains and wealth generation.",
 	}
@@ -229,7 +246,12 @@ var (
 			},
 		},
 		Effects: func(e Constructible, m *Civ) {
-			// Increases research and knowledge accumulation.
+			// Elevates civic satisfaction and cultural prestige.
+			if pt, ok := e.(peopleThing); ok {
+				if g := pt.GetGoverningPeople(); g != nil {
+					g.Satisfaction.Add(0.015)
+				}
+			}
 		},
 		Description: "Increases research and knowledge accumulation.",
 	}

@@ -2,48 +2,29 @@ package genworldvoronoi
 
 import (
 	"image/color"
-	"math/rand"
+	"math"
 
 	"github.com/Flokey82/genworldvoronoi/various"
 )
 
-var convToMap = various.ConvToMap
-var convToArray = various.ConvToArray
-
-// isInIntList returns true if the given int is in the given slice.
-var isInIntList = various.IsInIntList
-
-var initFloatSlice = various.InitFloatSlice
 var initRegionSlice = various.InitRegionSlice
-var initTimeSlice = various.InitTimeSlice
 
-// weightedToArray converts a map of weighted values to an array.
-func weightedToArray(weighted map[string]int) []string {
-	var res []string
-	for key, weight := range weighted {
-		for j := 0; j < weight; j++ {
-			res = append(res, key)
-		}
+func clampUnit(v float64) float64 {
+	if math.IsNaN(v) || v < 0 {
+		return 0
 	}
-	return res
-}
-
-// probability shorthand
-func P(probability float64) bool {
-	if probability >= 1.0 {
-		return true
+	if v > 1 {
+		return 1
 	}
-	if probability <= 0 {
-		return false
-	}
-	return rand.Float64() < probability
+	return v
 }
 
 // genBlue returns a blue color with the given intensity (0.0-1.0).
 func genBlue(intensity float64) color.NRGBA {
+	v := uint8(clampUnit(intensity) * 255)
 	return color.NRGBA{
-		R: uint8(intensity * 255),
-		G: uint8(intensity * 255),
+		R: v,
+		G: v,
 		B: 255,
 		A: 255,
 	}
@@ -51,27 +32,23 @@ func genBlue(intensity float64) color.NRGBA {
 
 // genGreen returns a green color with the given intensity (0.0-1.0).
 func genGreen(intensity float64) color.NRGBA {
+	c := clampUnit(intensity)
 	return color.NRGBA{
-		R: uint8(intensity * 255),
-		B: uint8((1 - intensity) * 255),
+		R: uint8(c * 255),
+		B: uint8((1 - c) * 255),
 		G: 255,
 		A: 255,
 	}
 }
 
-// genBlackShadow returns a black color that is more transparent the higher the intensity.
-func genBlackShadow(intensity float64) color.NRGBA {
-	return color.NRGBA{
-		A: uint8((1 - intensity) * 255),
-	}
-}
-
+// genColor scales col's RGB channels by intensity (clamped to [0, 1]).
 func genColor(col color.Color, intensity float64) color.Color {
-	var col2 color.NRGBA
+	scale := clampUnit(intensity)
 	cr, cg, cb, _ := col.RGBA()
-	col2.R = uint8(float64(255) * float64(cr) / float64(0xffff))
-	col2.G = uint8(float64(255) * float64(cg) / float64(0xffff))
-	col2.B = uint8(float64(255) * float64(cb) / float64(0xffff))
-	col2.A = 255
-	return col2
+	return color.NRGBA{
+		R: uint8(scale * float64(cr>>8)),
+		G: uint8(scale * float64(cg>>8)),
+		B: uint8(scale * float64(cb>>8)),
+		A: 255,
+	}
 }

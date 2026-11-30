@@ -173,8 +173,9 @@ const (
 	EcosphereTypeLand
 )
 
+// IsWater reports whether any water ecosphere flag (ocean, river, or lake) is set.
 func (e EcosphereType) IsWater() bool {
-	return e == EcosphereTypeOcean || e == EcosphereTypeRiver || e == EcosphereTypeLake
+	return e&(EcosphereTypeOcean|EcosphereTypeRiver|EcosphereTypeLake) != 0
 }
 
 func (e EcosphereType) isSet(t EcosphereType) bool {

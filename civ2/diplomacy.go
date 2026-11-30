@@ -3,31 +3,30 @@ package civ2
 import (
 	"fmt"
 	"log"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 const (
 	DiplomacyRelationshipNone = iota
 	DiplomacyRelationshipNeutral
 	DiplomacyRelationshipFriendly
+	DiplomacyRelationshipAllied
 	DiplomacyRelationshipHostile
 	DiplomacyRelationshipWar
 )
 
-func (m *Civ) SetRelationship(a, b civ.ObjectReference, rel int) {
+func (m *Civ) SetRelationship(a, b ObjectReference, rel int) {
 	if m.Relationships[a] == nil {
-		m.Relationships[a] = make(map[civ.ObjectReference]int)
+		m.Relationships[a] = make(map[ObjectReference]int)
 	}
 	m.Relationships[a][b] = rel
 	// Mutual for now.
 	if m.Relationships[b] == nil {
-		m.Relationships[b] = make(map[civ.ObjectReference]int)
+		m.Relationships[b] = make(map[ObjectReference]int)
 	}
 	m.Relationships[b][a] = rel
 }
 
-func (m *Civ) GetRelationship(a, b civ.ObjectReference) int {
+func (m *Civ) GetRelationship(a, b ObjectReference) int {
 	if m.Relationships[a] == nil {
 		return DiplomacyRelationshipNone
 	}
@@ -37,9 +36,33 @@ func (m *Civ) GetRelationship(a, b civ.ObjectReference) int {
 func (m *Civ) evaluateWarDeclaration(a, b peopleThing, opinion float64) {
 	rel := m.GetRelationship(a.Ref(), b.Ref())
 	if rel == DiplomacyRelationshipWar {
-		// Already at war! Trigger combat.
+		// Check for peace treaty on war exhaustion or overwhelming weakness.
+		milA, milB := a.GetMilitary(), b.GetMilitary()
+		exhausted := (milA != nil && milA.Power < 5) || (milB != nil && milB.Power < 5) ||
+			a.GetPopulation() < 50 || b.GetPopulation() < 50
+		if exhausted || (opinion > -0.2 && m.Rand.Float64() < 0.15) || m.Rand.Float64() < 0.05 {
+			m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipHostile)
+			m.History.AddEvent("peace", fmt.Sprintf("%s and %s signed a peace treaty.", a.String(), b.String()), a.Ref())
+			return
+		}
 		m.resolveCombat(a, b)
 		return
+	}
+
+	// Update diplomatic stance smoothly based on opinion.
+	switch {
+	case opinion >= 0.6 && rel != DiplomacyRelationshipAllied:
+		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipAllied)
+		m.History.AddEvent("alliance", fmt.Sprintf("%s and %s formed an alliance.", a.String(), b.String()), a.Ref())
+		return
+	case opinion >= 0.25 && rel < DiplomacyRelationshipFriendly:
+		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipFriendly)
+		return
+	case opinion > -0.4 && rel == DiplomacyRelationshipNone:
+		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipNeutral)
+		return
+	case opinion <= -0.4 && rel != DiplomacyRelationshipHostile:
+		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipHostile)
 	}
 
 	mil := a.GetMilitary()
@@ -48,7 +71,7 @@ func (m *Civ) evaluateWarDeclaration(a, b peopleThing, opinion float64) {
 	}
 
 	// Declare war if opinion is very low and aggressiveness is high.
-	if opinion < -0.8 && mil.Aggressiveness > 0.5 {
+	if opinion < -0.7 && mil.Aggressiveness > 0.5 && m.Rand.Float64() < 0.2 {
 		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipWar)
 		m.History.AddEvent("war", fmt.Sprintf("%s has declared war on %s!", a.String(), b.String()), a.Ref())
 	}

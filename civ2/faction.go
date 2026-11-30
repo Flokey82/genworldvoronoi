@@ -6,7 +6,6 @@ import (
 	"sort"
 
 	"github.com/Flokey82/genetics/geneticshuman"
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/go_gens/gengovernment"
 	"github.com/Flokey82/go_gens/genlanguage"
 )
@@ -131,7 +130,7 @@ func (l *Leadership) String() string {
 	return fmt.Sprintf("%s %s (%s)", title, l.Leader.Name(), l.Form.String())
 }
 
-func (l *Leadership) ChangeTitle(h *civ.History) {
+func (l *Leadership) ChangeTitle(h *History) {
 	if l.Leader != nil {
 		oldTitle := l.GetTitleForPerson(l.Leader)
 		l.Title = l.Form.Title(l.LeaderPreferredTags()...)
@@ -391,7 +390,7 @@ func (l *Leadership) ChooseNewLeader(t peopleThing, f *Faction, m *Civ) *Person 
 	return l.ReplaceLeader(candidate, t, f, m.History)
 }
 
-func (l *Leadership) ReplaceLeader(newLeader *Person, t peopleThing, f *Faction, h *civ.History) *Person {
+func (l *Leadership) ReplaceLeader(newLeader *Person, t peopleThing, f *Faction, h *History) *Person {
 	oldLeader := l.Leader
 	if oldLeader != nil {
 		oldLeader.Title += " (former)"
@@ -430,7 +429,7 @@ type Faction struct {
 	*Leadership
 }
 
-func (f *Faction) ChangeType(newType FactionType, leadForm gengovernment.LeadershipForm, h *civ.History) FactionType {
+func (f *Faction) ChangeType(newType FactionType, leadForm gengovernment.LeadershipForm, h *History) FactionType {
 	oldType := f.Type
 	if oldType != newType {
 		f.Type = newType
@@ -447,6 +446,13 @@ func (f *Faction) ChangeType(newType FactionType, leadForm gengovernment.Leaders
 func (f *Faction) ExecutePerson(p *Person, reason string, m *Civ) {
 	m.killPerson(p, reason)
 	m.History.AddEvent(HistoryEventFaction, fmt.Sprintf("%s %s of faction %s was executed for %s.", f.GetTitleForPerson(p), p.Name(), f.Name, reason), p.Ref())
+}
+
+func (m *Civ) genLeadership(t peopleThing) *Faction {
+	if t == nil {
+		return nil
+	}
+	return m.genFaction(t, t.getPreferredLeadershipForm(), nil)
 }
 
 func (m *Civ) genFaction(t peopleThing, f gengovernment.LeadershipForm, leader *Person) *Faction {
@@ -485,8 +491,8 @@ func (m *Civ) genFaction(t peopleThing, f gengovernment.LeadershipForm, leader *
 	return fac
 }
 
-func (f *Faction) Ref() civ.ObjectReference {
-	return civ.ObjectReference{ID: f.ID, Type: civ.ObjectTypeFaction}
+func (f *Faction) Ref() ObjectReference {
+	return ObjectReference{ID: f.ID, Type: ObjectTypeFaction}
 }
 
 func (f *Faction) String() string {

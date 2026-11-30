@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"strings"
 
 	"github.com/Flokey82/genbiome"
 	"github.com/Flokey82/genworldvoronoi/geo"
@@ -61,7 +62,8 @@ func (m *Map) ExportSVG(path string) error {
 	}
 	defer f.Close()
 
-	svg := svgo.New(f)
+	bw := bufio.NewWriterSize(f, 256*1024)
+	svg := svgo.New(bw)
 	svg.Start(size, size)
 	svg.Style("text/css",
 		"path { fill: none; stroke-width: 0.5; }\n"+
@@ -355,8 +357,8 @@ func (m *Map) ExportSVG(path string) error {
 		for _, r := range m.Ocean_r {
 			drawCircle(m.LatLon[r][0], m.LatLon[r][1], 2, "fill: rgb(128, 128, 255)")
 		}
-		for r := 0; r < m.SphereMesh.NumSides; r++ {
-			if m.RegionCompression[r] != 0 {
+		for r := 0; r < m.SphereMesh.NumRegions; r++ {
+			if m.RegionCompression[r] != 0 && maxComp > minComp {
 				col := genGreen((m.RegionCompression[r] - minComp) / (maxComp - minComp))
 				drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.R, col.R))
 			}
@@ -365,12 +367,13 @@ func (m *Map) ExportSVG(path string) error {
 
 	if drawFlux {
 		flux := m.Flux.GetValues()
-		minFlux, maxFlux := m.Flux.Min, m.Flux.Max
-		for r, rdh := range flux {
-			if rdh > 0 {
-				col := genGreen((rdh - minFlux) / (maxFlux - minFlux))
-				col = genGreen(rdh / maxFlux)
-				drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.R, col.R))
+		maxFlux := m.Flux.Max
+		if maxFlux > 0 {
+			for r, rdh := range flux {
+				if rdh > 0 {
+					col := genGreen(rdh / maxFlux)
+					drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.R, col.R))
+				}
 			}
 		}
 	}
@@ -379,7 +382,7 @@ func (m *Map) ExportSVG(path string) error {
 		moists := m.Moisture.GetValues()
 		minHumid, maxHumid := m.Moisture.Min, m.Moisture.Max
 		for r, rdh := range moists {
-			if rdh > 0 {
+			if rdh > 0 && maxHumid > minHumid {
 				col := genGreen((rdh - minHumid) / (maxHumid - minHumid))
 				drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.R, col.R))
 			}
@@ -390,7 +393,7 @@ func (m *Map) ExportSVG(path string) error {
 		rains := m.Rainfall.GetValues()
 		minRain, maxRain := m.Rainfall.Min, m.Rainfall.Max
 		for r, rdh := range rains {
-			if rdh > 0 {
+			if rdh > 0 && maxRain > minRain {
 				col := genGreen((rdh - minRain) / (maxRain - minRain))
 				drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.R, col.R))
 			}
@@ -398,25 +401,27 @@ func (m *Map) ExportSVG(path string) error {
 	}
 
 	if drawErosion {
-		flux := m.Flux.GetValues()
 		er := m.GetErosionRate()
 		minEr, maxEr := utils.MinMax(er)
-		for r, rdh := range flux {
-			if rdh > 0 {
-				col := genBlue((rdh - minEr) / (maxEr - minEr))
-				drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.G, col.G))
+		if maxEr > minEr {
+			for r, val := range er {
+				if val > 0 {
+					col := genBlue((val - minEr) / (maxEr - minEr))
+					drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.G, col.G))
+				}
 			}
 		}
 	}
 
 	if drawErosion2 {
-		flux := m.Flux.GetValues()
 		er := m.GetErosionRate2()
 		minEr, maxEr := utils.MinMax(er)
-		for r, rdh := range flux {
-			if rdh > 0 {
-				col := genBlue((rdh - minEr) / (maxEr - minEr))
-				drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.G, col.G))
+		if maxEr > minEr {
+			for r, val := range er {
+				if val > 0 {
+					col := genBlue((val - minEr) / (maxEr - minEr))
+					drawCircle(m.LatLon[r][0], m.LatLon[r][1], 1, fmt.Sprintf("fill: rgb(%d, %d, %d)", col.R, col.G, col.G))
+				}
 			}
 		}
 	}
@@ -542,63 +547,58 @@ func (m *Map) ExportSVG(path string) error {
 	}
 
 	svg.End()
-	return nil
+	return bw.Flush()
 }
 
 func svgGenD(path [][2]float64) string {
-	var str string
+	var b strings.Builder
+	b.Grow(len(path) * 24)
 	for i, p := range path {
 		if i == 0 {
-			str += fmt.Sprintf("M %f,%f", p[0], p[1])
+			fmt.Fprintf(&b, "M %f,%f", p[0], p[1])
 			continue
 		}
-		str += fmt.Sprintf("L %f,%f", p[0], p[1])
+		fmt.Fprintf(&b, "L %f,%f", p[0], p[1])
 	}
-	return str
+	return b.String()
 }
 
-func (m *Map) ExportWebp(name string) {
+// ExportWebp renders a 366-frame seasonal WebP animation and writes it to name.
+// Note: This advances the map calendar/simulation by 366 ticks.
+func (m *Map) ExportWebp(name string) error {
 	zoom := 1
 	size := sizeFromZoom(zoom)
 	webpanim := webpanimation.NewWebpAnimation(size, size, 0)
 	webpanim.WebPAnimEncoderOptions.SetKmin(9)
 	webpanim.WebPAnimEncoderOptions.SetKmax(17)
-	defer webpanim.ReleaseMemory() // don't forget call this or you will have memory leaks
+	defer webpanim.ReleaseMemory()
 	webpConfig := webpanimation.NewWebpConfig()
 	webpConfig.SetLossless(1)
 
 	timeline := 0
 	timestep := 50
 
-	// Draw an entire year.
 	for i := 0; i < 366; i++ {
-		// Advance the map by one day.
 		m.Tick()
-
-		// Write the current map to the animation.
 		if err := webpanim.AddFrame(m.getImage(false, true), timeline, webpConfig); err != nil {
-			log.Fatal(err)
+			return err
 		}
 		timeline += timestep
 	}
 
 	if err := webpanim.AddFrame(nil, timeline, webpConfig); err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	f, err := os.Create(name)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-
-	// Encode animation and write result bytes in buffer.
 	if err = webpanim.Encode(f); err != nil {
-		log.Fatal(err)
+		f.Close()
+		return err
 	}
-
-	if err := f.Close(); err != nil {
-		log.Fatal(err)
-	}
+	return f.Close()
 }
 
 func (m *Map) getImage(drawTerritories, drawSeasonalBiome bool) image.Image {
@@ -637,12 +637,14 @@ func (m *Map) getImage(drawTerritories, drawSeasonalBiome bool) image.Image {
 			// Hacky: Modify elevation based on latitude to compensate for colder weather at the poles and warmer weather at the equator.
 			// valElev := math.Max(math.Min((elev/max)+(math.Sqrt(math.Abs(lat)/90.0)-0.5), max), 0)
 			valMois := rains[r] / maxRain
-			if territory[r] > 0 && drawTerritories {
-				cr, cg, cb, _ := cols[terrToColor[territory[r]]].RGBA()
-				col.R = uint8(float64(255) * float64(cr) / float64(0xffff))
-				col.G = uint8(float64(255) * float64(cg) / float64(0xffff))
-				col.B = uint8(float64(255) * float64(cb) / float64(0xffff))
-				col.A = 255
+			if drawTerritories && territory[r] > 0 {
+				if cIdx, ok := terrToColor[territory[r]]; ok && cIdx < len(cols) {
+					cr, cg, cb, _ := cols[cIdx].RGBA()
+					col.R = uint8(cr >> 8)
+					col.G = uint8(cg >> 8)
+					col.B = uint8(cb >> 8)
+					col.A = 255
+				}
 			} else if drawSeasonalBiome {
 				temMin, temMax := m.GetMinMaxTemperature(lat)
 				temAvg := (temMin + temMax) / 2
@@ -675,75 +677,64 @@ func (m *Map) getImage(drawTerritories, drawSeasonalBiome bool) image.Image {
 	return img
 }
 
-func (m *Map) ExportPng(name string) {
+// ExportPng renders a PNG overview of the map and writes it to name.
+func (m *Map) ExportPng(name string) error {
 	img := m.getImage(true, false)
 
 	f, err := os.Create(name)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	if err := png.Encode(f, img); err != nil {
 		f.Close()
-		log.Fatal(err)
+		return err
 	}
 
-	if err := f.Close(); err != nil {
-		log.Fatal(err)
-	}
+	return f.Close()
 }
 
+// ExportOBJ exports the planetary mesh as a Wavefront OBJ file to path.
 func (m *Map) ExportOBJ(path string) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	w := bufio.NewWriter(f)
+	w := bufio.NewWriterSize(f, 256*1024)
 	drawPlates := false
 	drawRivers := false
-	/*
-		// This will export the quad geometry.
-		// Vertices
-		for i := 0; i < len(m.QuadGeom.xyz); i += 3 {
-			ve := convToVec3(m.QuadGeom.xyz[i:]).Mul(1.0 + 0.01*m.QuadGeom.tm[(i/3)*2])
-			w.WriteString(fmt.Sprintf("v %f %f %f \n", ve.X, ve.Y, ve.Z))
-		}
-
-		// Globe
-		for i := 0; i < len(m.QuadGeom.I); i += 3 {
-			w.WriteString(fmt.Sprintf("f %d %d %d \n", m.QuadGeom.I[i]+1, m.QuadGeom.I[i+1]+1, m.QuadGeom.I[i+2]+1))
-			w.Flush()
-		}
-		w.Flush()
-	*/
 
 	elevs := m.Elevation.GetValues()
 
 	// Vertices
 	for i := 0; i < len(m.XYZ); i += 3 {
 		ve := various.ConvToVec3(m.XYZ[i:]).Mul(1.0 + 0.01*(elevs[i/3]+m.Waterpool[i/3]))
-		w.WriteString(fmt.Sprintf("v %f %f %f \n", ve.X, ve.Y, ve.Z))
+		if _, err := fmt.Fprintf(w, "v %f %f %f \n", ve.X, ve.Y, ve.Z); err != nil {
+			return err
+		}
 	}
 
 	// Triangle vertices
 	if drawPlates || drawRivers {
 		for i := 0; i < len(m.TriXYZ); i += 3 {
 			ve := various.ConvToVec3(m.TriXYZ[i:]).Mul(1.03 + 0.01*m.TriElevation[i/3])
-			w.WriteString(fmt.Sprintf("v %f %f %f \n", ve.X, ve.Y, ve.Z))
+			if _, err := fmt.Fprintf(w, "v %f %f %f \n", ve.X, ve.Y, ve.Z); err != nil {
+				return err
+			}
 		}
-		w.Flush()
 	}
 
-	// Globe
+	// Globe faces
 	for i := 0; i < len(m.SphereMesh.Triangles); i += 3 {
-		w.WriteString(fmt.Sprintf("f %d %d %d \n", m.SphereMesh.Triangles[i]+1, m.SphereMesh.Triangles[i+1]+1, m.SphereMesh.Triangles[i+2]+1))
-		w.Flush()
+		if _, err := fmt.Fprintf(w, "f %d %d %d \n", m.SphereMesh.Triangles[i]+1, m.SphereMesh.Triangles[i+1]+1, m.SphereMesh.Triangles[i+2]+1); err != nil {
+			return err
+		}
 	}
-	w.Flush()
 
 	// Rivers
 	if drawRivers {
+		baseOffset := len(m.XYZ) / 3
 		for i := 0; i < m.SphereMesh.NumSides; i++ {
 			if m.SideFlow[i] > 1 {
 				inner_t := m.SphereMesh.S_inner_t(i)
@@ -751,26 +742,27 @@ func (m *Map) ExportOBJ(path string) error {
 				if m.TriElevation[inner_t] < 0 && m.TriElevation[outer_t] < 0 {
 					continue
 				}
-				w.WriteString(fmt.Sprintf("l %d %d \n", (len(m.XYZ)/3)+inner_t+1, (len(m.XYZ)/3)+outer_t+1))
-				w.Flush()
+				if _, err := fmt.Fprintf(w, "l %d %d \n", baseOffset+inner_t+1, baseOffset+outer_t+1); err != nil {
+					return err
+				}
 			}
 		}
-		w.Flush()
 	}
 
 	// Plates
 	if drawPlates {
+		baseOffset := len(m.XYZ) / 3
 		for s := 0; s < m.SphereMesh.NumSides; s++ {
 			begin_r := m.SphereMesh.S_begin_r(s)
 			end_r := m.SphereMesh.S_end_r(s)
 			if m.RegionToPlate[begin_r] != m.RegionToPlate[end_r] {
 				inner_t := m.SphereMesh.S_inner_t(s)
 				outer_t := m.SphereMesh.S_outer_t(s)
-				w.WriteString(fmt.Sprintf("l %d %d \n", (len(m.XYZ)/3)+inner_t+1, (len(m.XYZ)/3)+outer_t+1))
+				if _, err := fmt.Fprintf(w, "l %d %d \n", baseOffset+inner_t+1, baseOffset+outer_t+1); err != nil {
+					return err
+				}
 			}
-			w.Flush()
 		}
-		w.Flush()
 	}
-	return nil
+	return w.Flush()
 }

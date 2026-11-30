@@ -2,8 +2,6 @@ package civ2
 
 import (
 	"log"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 // CityState represents a territory governed by a single city.
@@ -26,7 +24,7 @@ func (m *Civ) foundCityState(c *City, rNbs []int) {
 				ID:              c.ID,
 				Name:            "City State of " + c.Name,
 				Culture:         c.Culture,
-				Type:            civ.ObjectTypeCityState,
+				Type:            ObjectTypeCityState,
 				Storage:         NewStorage(),
 				GoverningPeople: newGoverningPeople(),
 				Infrastructure:    NewInfrastructure(),

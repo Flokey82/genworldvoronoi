@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"fmt"
 	"math"
+	"sync/atomic"
 
 	"github.com/Flokey82/genworldvoronoi/geo"
 	"github.com/Flokey82/genworldvoronoi/various"
@@ -276,11 +277,10 @@ func (b *Bio) getSpeciesScores(s *Species) []float64 {
 	return scores
 }
 
-var speciesID int
+var speciesID atomic.Int64
 
 func getNextSpeciesID() int {
-	speciesID++
-	return speciesID
+	return int(speciesID.Add(1))
 }
 
 type Species struct {

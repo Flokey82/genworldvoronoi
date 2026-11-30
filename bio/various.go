@@ -13,22 +13,25 @@ func getDiversionFromRange(x float64, rng [2]float64) float64 {
 	return 0
 }
 
-// getRangeFit returns 1 if a value fits within the range, and a value between 0 and 1 if it doesn't.
-// 0 means the value is outside the range, 1 means it's at the edge of the range.
-// If the value is more than 20% outside the range, -1 is returned.
-// If the value is exactly 20% outside the range, 0 is returned.
+// getRangeFit returns 1 if x is within rng, linearly decays from 1 down to 0
+// within 20% of the range span outside rng, and returns -1 beyond that margin.
 func getRangeFit(x float64, rng [2]float64) float64 {
+	if x >= rng[0] && x <= rng[1] {
+		return 1
+	}
+	span := rng[1] - rng[0]
+	margin := math.Abs(span) * 0.2
+	if margin < 1e-6 {
+		margin = math.Max(math.Abs(rng[0])*0.2, 1e-6)
+	}
+	var dist float64
 	if x < rng[0] {
-		if x < rng[0]*0.8 {
-			return -1
-		}
-		return math.Abs(rng[0]-x) / (rng[0] * 0.2)
+		dist = rng[0] - x
+	} else {
+		dist = x - rng[1]
 	}
-	if x > rng[1] {
-		if x > rng[1]*1.2 {
-			return -1
-		}
-		return math.Abs(x-rng[1]) / (rng[1] * 0.2)
+	if dist > margin {
+		return -1
 	}
-	return 1
+	return 1.0 - dist/margin
 }

@@ -26,9 +26,29 @@ func (m *Civ) handleProduction(r int, s *Storage, pop int, origin fmt.Stringer) 
 		huntingScore *= 0.5
 	}
 
+	// Apply weather-driven harvest modifier (droughts, cloud-modulated sunlight, ENSO).
+	harvestMult := m.Geo.GetHarvestMultiplier(r)
+	if pe, ok := origin.(peopleThing); ok {
+		if infra := pe.GetInfrastructure(); infra != nil && harvestMult < 1.0 {
+			for _, b := range infra.Buildings {
+				if b.Name == "Aquaeduct" {
+					// Irrigation halves drought-induced crop loss.
+					harvestMult = 1.0 - (1.0-harvestMult)*0.5
+					break
+				}
+			}
+		}
+		// Record significant crop failures during regional droughts for historical tracking.
+		if harvestMult < 0.62 && pop >= 200 && m.Geo.GetDroughtSeverity(r) >= 0.40 {
+			m.History.AddEvent(HistoryEventWeather,
+				fmt.Sprintf("Severe drought caused crop failure in %s (harvest fell to %d%% of normal).", origin.String(), int(harvestMult*100)),
+				pe.Ref())
+		}
+	}
+
 	// Production rates.
-	foodHunting := float64(pop) * 0.5 * huntingScore * 5.0
-	foodGathering := float64(pop) * 0.9 * gatheringScore * 3.0
+	foodHunting := float64(pop) * 0.5 * huntingScore * 5.0 * (0.6 + 0.4*harvestMult)
+	foodGathering := float64(pop) * 0.9 * gatheringScore * 3.0 * harvestMult
 
 	s.AddResource(ResFood, int(foodHunting+foodGathering))
 	s.AddResource(ResLeather, int(foodHunting*0.2))
@@ -38,18 +58,45 @@ func (m *Civ) handleProduction(r int, s *Storage, pop int, origin fmt.Stringer) 
 	s.AddResources(res)
 }
 
-func (m *Civ) handleConsumption(s *Storage, pop int) {
+func (m *Civ) handleConsumption(e peopleThing, s *Storage, pop int) {
+	if s == nil || pop <= 0 {
+		return
+	}
+	gov := e.GetGoverningPeople()
+
 	// Feed people.
 	foodNeeded := pop
 	if !s.RemoveResource(ResFood, foodNeeded) {
-		// Famine!
-		// s.Resources[ResFood] = 0
-		// TODO: handle famine (kill population)
+		avail := s.GetResource(ResFood)
+		if avail > 0 {
+			s.RemoveResource(ResFood, avail)
+		}
+		// Famine: lose up to 5% of unfed population and lower satisfaction.
+		unfed := foodNeeded - avail
+		deaths := unfed / 20
+		if deaths > 0 {
+			newPop := max(0, pop-deaths)
+			e.SetPopulation(newPop)
+			pop = newPop
+			if r := e.GetRegionID(); r >= 0 && m.Geo.GetDroughtSeverity(r) >= 0.35 {
+				m.History.AddEvent(HistoryEventDisaster,
+					fmt.Sprintf("Famine brought on by drought claimed %d lives in %s.", deaths, e.String()),
+					e.Ref())
+			}
+		}
+		if gov != nil {
+			gov.Satisfaction.Add(-0.08)
+		}
+	} else if gov != nil {
+		// Well-fed population gradually recovers satisfaction.
+		gov.Satisfaction.Add(0.02)
 	}
 
 	// Fuel (wood).
 	fuelNeeded := pop / 2
-	if !s.TakeNOfType(geo.ResourceTypeWood, fuelNeeded) {
-		// Cold!
+	if fuelNeeded > 0 && !s.TakeNOfType(geo.ResourceTypeWood, fuelNeeded) {
+		if gov != nil {
+			gov.Satisfaction.Add(-0.03)
+		}
 	}
 }

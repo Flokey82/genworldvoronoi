@@ -2,8 +2,6 @@ package civ2
 
 import (
 	"log"
-
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/genworldvoronoi/geo"
 	"github.com/Flokey82/go_gens/genlanguage"
 )
@@ -19,6 +17,7 @@ const (
 	HistoryEventFaction      = "faction"
 	HistoryEventDiplomacy    = "diplomacy"
 	HistoryEventMilitary     = "military"
+	HistoryEventWeather      = "weather"
 
 	CurrencyCopper   = 0.01
 	CurrencySilver   = 0.1
@@ -31,7 +30,7 @@ type Civ struct {
 	SoilExhaustion []float64
 	arableLandFunc func(int) float64
 	climateFunc    func(int) float64
-	cultureFunc    func(int) civ.CultureType
+	cultureFunc    func(int) CultureType
 
 	Settlements   *geo.SoloReferences[Settlement] // (political) Settlements
 	Tribes        *geo.SoloReferences[Tribe]      // (political) Tribes
@@ -43,23 +42,27 @@ type Civ struct {
 	Population    []int
 	Settled       []int64
 	Suitability   []float64
-	*civ.CivConfig
-	navCache      *civ.NavCache
+	*CivConfig
+	navCache      *NavCache
 	nextPersonID   int
 	nextFactionID  int
 	nextArtifactID int
 	People         []*Person // People in the world
 	TradeRoutes   []*TradeRoute
-	Relationships map[civ.ObjectReference]map[civ.ObjectReference]int
+	Relationships map[ObjectReference]map[ObjectReference]int
 	disasterFunc  func(int) geo.GeoDisasterChance
 
-	*civ.History
+	*History
+	Archive *Archive // Persistent indexed archive of all people (living & dead) and events
 }
 
-func NewCiv(g *geo.Geo, cfg *civ.CivConfig) *Civ {
+func NewCiv(g *geo.Geo, cfg *CivConfig) *Civ {
 	if cfg == nil {
-		cfg = civ.NewCivConfig()
+		cfg = NewCivConfig()
 	}
+	archive := NewArchive()
+	hist := NewHistory(g.Calendar)
+	hist.OnEvent = archive.RecordEvent
 	c := &Civ{
 		Geo:            g,
 		CivConfig:      cfg,
@@ -74,12 +77,13 @@ func NewCiv(g *geo.Geo, cfg *civ.CivConfig) *Civ {
 		Population:     make([]int, g.SphereMesh.NumRegions),
 		Settled:        make([]int64, g.SphereMesh.NumRegions),
 		Suitability:    make([]float64, g.SphereMesh.NumRegions),
-		History:        civ.NewHistory(g.Calendar),
+		History:        hist,
+		Archive:        archive,
 		TradeRoutes:    []*TradeRoute{},
-		Relationships:  make(map[civ.ObjectReference]map[civ.ObjectReference]int),
+		Relationships:  make(map[ObjectReference]map[ObjectReference]int),
 		disasterFunc:   g.GetGeoDisasterFunc(),
 	}
-	c.navCache = civ.NewNavCache(g, func(from, to *civ.NavTile, cost float64) (float64, bool) {
+	c.navCache = NewNavCache(g, func(from, to *NavTile, cost float64) (float64, bool) {
 		if c.Tribes.GetIDAt(to.ID) != -1 {
 			return 0, false
 		}
@@ -93,7 +97,7 @@ func (m *Civ) GenerateCivilization() {
 	// We need to do that since the cached values are not available yet when NewCiv is called.
 	m.arableLandFunc = m.GetFitnessArableLand()
 	m.climateFunc = m.GetFitnessClimate()
-	m.cultureFunc = civ.GetRegionCultureTypeFunc(m.Geo)
+	m.cultureFunc = GetRegionCultureTypeFunc(m.Geo)
 
 	useBiomes := false
 
@@ -177,17 +181,23 @@ func (m *Civ) GenerateCivilization() {
 		}
 		m.expandCultures(seeds)
 
-		// Iteratively expand city states out to neighbors until blocked
-		rNbs := make([]int, 0, 10)
-		for {
-			expanded := false
-			for _, cs := range m.CityStates.Objects {
-				if m.legacyExpandCityState(cs, rNbs) {
-					expanded = true
+		// Flood-fill city-state territories in a single O(N log N) multi-source Dijkstra pass.
+		csSeeds := make([]int, 0, len(m.CityStates.Objects))
+		for _, cs := range m.CityStates.Objects {
+			csSeeds = append(csSeeds, cs.ID)
+		}
+		if len(csSeeds) > 0 {
+			m.CityStates.ResetRegions()
+			weightFunc := m.getTerritoryWeightFunc()
+			m.CityStates.Regions = m.regPlaceNTerritoriesCustom(m.CityStates.Regions, csSeeds, func(o, u, v int) float64 {
+				return weightFunc(o, u, v)
+			})
+			for r, csID := range m.CityStates.Regions {
+				if csID >= 0 {
+					if cs := m.CityStates.Get(csID); cs != nil {
+						cs.AddRegion(r)
+					}
 				}
-			}
-			if !expanded {
-				break
 			}
 		}
 
@@ -224,6 +234,9 @@ func (m *Civ) GenerateCivilization() {
 func (m *Civ) Tick() {
 	nDays := 365
 
+	// Advance synoptic weather through the year (cyclones, blizzards, droughts, ENSO).
+	weatherSummary := m.Geo.SimulateYearWeather()
+
 	// Update the tribes.
 	m.tickTribes(nDays)
 
@@ -232,6 +245,9 @@ func (m *Civ) Tick() {
 
 	// Update the cities.
 	m.tickCities(nDays)
+
+	// Resolve weather catastrophes (landfalling cyclones, blizzards, severe droughts).
+	m.tickWeatherDisasters(weatherSummary)
 
 	// Update the city states.
 	m.tickCityStates(nDays)

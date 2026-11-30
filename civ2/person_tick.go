@@ -7,21 +7,24 @@ import (
 	"sort"
 
 	"github.com/Flokey82/genetics/geneticshuman"
-	"github.com/Flokey82/genworldvoronoi/civ"
 	"github.com/Flokey82/go_gens/gameconstants"
 	"github.com/Flokey82/go_gens/genlanguage"
 )
 
 func (m *Civ) tickPeople(nDays int) {
-	var newBorns []*Person
+	// Snapshot slice length so newborns appended during tickPerson aren't double-ticked.
+	initialCount := len(m.People)
+	for i := 0; i < initialCount; i++ {
+		m.tickPerson(m.People[i], nDays)
+	}
+	// Prune deceased people to prevent unbounded O(P^2) growth.
+	alive := m.People[:0]
 	for _, p := range m.People {
-		if child := m.tickPerson(p, nDays); child != nil {
-			newBorns = append(newBorns, child)
+		if p != nil && !p.Dead() {
+			alive = append(alive, p)
 		}
 	}
-	// Add newborns to the world population.
-	// NOTE: They are already added in tickPersonPregnancy, but we might want to
-	// handle them here if we change the architecture.
+	m.People = alive
 }
 
 func (m *Civ) tickPerson(p *Person, nDays int) *Person {
@@ -45,40 +48,9 @@ func (m *Civ) tickPerson(p *Person, nDays int) *Person {
 		return nil
 	}
 
-	// Check existing relationships.
-	{
-		// Check who we love or hate in our family.
-		var hated, loved []relation
-		for _, c := range pickRelatives(p) {
-			// Check if we hate the person.
-			if p.Opinions.GetOpinion(c.p) < -0.5 {
-				hated = append(hated, c)
-			} else if p.Opinions.GetOpinion(c.p) > 0.5 {
-				loved = append(loved, c)
-			}
-		}
-
-		// Add an entry to the history.
-		if len(hated) > 0 {
-			var str string
-			for _, h := range hated {
-				str += fmt.Sprintf("%s (%s %.2f), ", h.p.String(), h.relationOfPerson, p.Opinions.GetOpinion(h.p))
-			}
-			str = str[:len(str)-2]
-			m.AddEvent("Hate", fmt.Sprintf("%s hates %s", p.String(), str), p.Ref())
-		}
-		if len(loved) > 0 {
-			var str string
-			for _, h := range loved {
-				str += fmt.Sprintf("%s (%s %.2f), ", h.p.String(), h.relationOfPerson, p.Opinions.GetOpinion(h.p))
-			}
-			str = str[:len(str)-2]
-			m.AddEvent("Love", fmt.Sprintf("%s loves %s", p.String(), str), p.Ref())
-		}
-
-		// Check if we have a nemesis.
-		nemesis := p.Opinions.GetNemesis()
-		if nemesis != nil {
+	// Periodically log notable nemesis rivalries without spamming History every tick.
+	if m.Rand.Intn(50) == 0 {
+		if nemesis := p.Opinions.GetNemesis(); nemesis != nil {
 			m.AddEvent("Nemesis", fmt.Sprintf("%s has a nemesis: %s (%.2f)", p.String(), nemesis.String(), p.Opinions.GetOpinion(nemesis)), p.Ref())
 		}
 	}
@@ -124,7 +96,7 @@ func (m *Civ) tickPersonDeath(p *Person, nDays int) {
 	m.killPerson(p, options[rand.Intn(len(options))])
 }
 
-func (m *Civ) killPerson(p *Person, reason string) *civ.Event {
+func (m *Civ) killPerson(p *Person, reason string) *Event {
 	p.Death.Day = int(m.History.GetDayOfYear())
 	p.Death.Year = int(m.History.GetYear())
 	p.Death.Region = p.Region
@@ -154,7 +126,9 @@ func (m *Civ) killPerson(p *Person, reason string) *civ.Event {
 	} else {
 		deathStr = fmt.Sprintf("%s died at age %d due to %s", name, p.Age, reason)
 	}
-	return m.AddEvent("Death", deathStr, p.Ref())
+	ev := m.AddEvent("Death", deathStr, p.Ref())
+	m.Archive.RecordDeath(p, reason)
+	return ev
 }
 
 func (m *Civ) handleInheritance(p *Person) {

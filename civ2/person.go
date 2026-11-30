@@ -7,7 +7,6 @@ import (
 
 	"github.com/Flokey82/genetics"
 	"github.com/Flokey82/genetics/geneticshuman"
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 type Gender = geneticshuman.Gender
@@ -90,10 +89,10 @@ func (p *Person) GetID() int {
 }
 
 // Ref returns the object reference of the person.
-func (p *Person) Ref() civ.ObjectReference {
-	return civ.ObjectReference{
+func (p *Person) Ref() ObjectReference {
+	return ObjectReference{
 		ID:   p.ID,
-		Type: civ.ObjectTypePerson,
+		Type: ObjectTypePerson,
 	}
 }
 
@@ -156,8 +155,40 @@ func (p *Person) compare(other *Person) float64 {
 	if p == other {
 		return 1.0
 	}
-	// TODO: Weight by genetics and social opinions
-	return 0.0
+	// Compute similarity in [-1, 1] from FiveFactor personality distance,
+	// shared culture, and direct social opinion.
+	diff := absFloat(float64(p.Personality.Openness-other.Personality.Openness)) +
+		absFloat(float64(p.Personality.Conscientiousness-other.Personality.Conscientiousness)) +
+		absFloat(float64(p.Personality.Extraversion-other.Personality.Extraversion)) +
+		absFloat(float64(p.Personality.Agreeableness-other.Personality.Agreeableness)) +
+		absFloat(float64(p.Personality.Neuroticism-other.Personality.Neuroticism))
+	personalitySim := 1.0 - (diff / 250.0) // range [-1, 1]
+	if personalitySim < -1.0 {
+		personalitySim = -1.0
+	}
+	var opinion float64
+	if p.Opinions != nil {
+		opinion = p.Opinions.GetOpinion(other)
+	}
+	cultureBonus := 0.0
+	if p.Culture != nil && other.Culture != nil && p.Culture.ID == other.Culture.ID {
+		cultureBonus = 0.2
+	}
+	score := 0.5*personalitySim + 0.35*opinion + cultureBonus
+	if score > 1.0 {
+		return 1.0
+	}
+	if score < -1.0 {
+		return -1.0
+	}
+	return score
+}
+
+func absFloat(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // Name returns the name of the person.
@@ -227,12 +258,17 @@ func (m *Civ) newRandomPersonAt(r int, culture *Culture, gender Gender, parent *
 	fiveFactor := geneticshuman.GetFiveFactor(&genes)
 	traits := geneticshuman.GetTraits(fiveFactor)
 
-	// Pick an age.
+	// Pick an age safely (guard against parent.Age <= 16).
 	var age int
 	if parent != nil {
-		age = max(rand.Intn(parent.Age-16), parent.Age/2) // Pick a child age.
+		maxChildAge := parent.Age - 16
+		if maxChildAge > 1 {
+			age = max(m.Rand.Intn(maxChildAge), parent.Age/2)
+		} else if parent.Age > 1 {
+			age = m.Rand.Intn(parent.Age)
+		}
 	} else {
-		age = ageOfAdulthood + rand.Intn(2*ageOfAdulthood) // Pick an adult age.
+		age = ageOfAdulthood + m.Rand.Intn(2*ageOfAdulthood)
 	}
 
 	p := &Person{
@@ -264,6 +300,10 @@ func (m *Civ) newRandomPersonAt(r int, culture *Culture, gender Gender, parent *
 	}
 
 	m.People = append(m.People, p)
+	m.Archive.RecordPerson(p)
+	if parent != nil {
+		m.Archive.RecordPerson(parent)
+	}
 	return p
 }
 

@@ -1,7 +1,6 @@
 package civ2
 
 import (
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 // City represents a city in the world.
@@ -9,7 +8,7 @@ type City struct {
 	BaseEntity
 	MaxPopulation int          // Maximum population of the city
 	Founded       int64        // Year when the city was founded
-	Type          civ.CityType // Type of city
+	Type          CityType // Type of city
 }
 
 // Grow the population.
@@ -29,7 +28,7 @@ func cityToTribe(c *City, n int) *Tribe {
 			ID:              nextTribeID(),
 			Population:      n,
 			Culture:         c.Culture,
-			Type:            civ.ObjectTypeTribe,
+			Type:            ObjectTypeTribe,
 			Storage:         c.Storage,
 			GoverningPeople: c.GoverningPeople,
 			Infrastructure:    NewInfrastructure(),

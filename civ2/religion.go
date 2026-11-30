@@ -1,7 +1,8 @@
 package civ2
 
 import (
-	"github.com/Flokey82/genworldvoronoi/civ"
+	"fmt"
+
 	"github.com/Flokey82/go_gens/genreligion"
 	"github.com/Flokey82/go_gens/genstory"
 )
@@ -29,9 +30,9 @@ func (r Religion) GetID() int {
 	return r.ID
 }
 
-func (r *Religion) Ref() civ.ObjectReference {
-	return civ.ObjectReference{
-		Type: civ.ObjectTypeReligion,
+func (r *Religion) Ref() ObjectReference {
+	return ObjectReference{
+		Type: ObjectTypeReligion,
 		ID:   r.ID,
 	}
 }
@@ -95,14 +96,48 @@ func (m *Civ) placeReligionAt(r int, founded int64, group string, culture *Cultu
 }
 
 func (m *Civ) tickReligions(nDays int) {
-	for _, r := range m.Religions.Objects {
-		m.tickReligion(r, nDays)
+	if len(m.Religions.Objects) == 0 {
+		return
 	}
-	m.ExpandReligions()
+	changed := false
+	for _, r := range m.Religions.Objects {
+		if m.tickReligion(r, nDays) {
+			changed = true
+		}
+	}
+	// Re-expand religions only when something changed or periodically (every 10 years).
+	if changed || m.Geo.Calendar.GetYear()%10 == 0 {
+		m.ExpandReligions()
+	}
 }
 
-func (m *Civ) tickReligion(r *Religion, nDays int) {
-	// TODO: Handle religious events, schisms, etc.
+func (m *Civ) tickReligion(r *Religion, nDays int) bool {
+	if r == nil {
+		return false
+	}
+	// Slight natural drift in missionary zeal / expansionism.
+	if m.Rand.Intn(20) == 0 {
+		r.Expansionism += (m.Rand.Float64() - 0.48) * 0.1
+		if r.Expansionism < 0.2 {
+			r.Expansionism = 0.2
+		}
+		if r.Expansionism > 2.5 {
+			r.Expansionism = 2.5
+		}
+		return true
+	}
+	// Rare schism in large cities of the same religion.
+	if len(m.Religions.Objects) < 25 && len(m.Cities.Objects) > 0 && m.Rand.Intn(500) == 0 {
+		c := m.Cities.Objects[m.Rand.Intn(len(m.Cities.Objects))]
+		if c.ID != r.ID && m.Religions.GetAt(c.ID) == nil && c.Culture != nil {
+			schism := m.placeReligionAt(c.ID, int64(r.ID), r.Group, c.Culture, r)
+			if schism != nil {
+				m.History.AddEvent(HistoryEventFounding, fmt.Sprintf("A schism in %s birthed %s at %s.", r.Name, schism.Name, c.Name), schism.Ref())
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m *Civ) ExpandReligions() {

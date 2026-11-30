@@ -4,7 +4,6 @@ import (
 	"math/rand"
 
 	"github.com/Flokey82/genetics/geneticshuman"
-	"github.com/Flokey82/genworldvoronoi/civ"
 )
 
 // BaseEntity represents common fields and methods for simulation entities.
@@ -13,15 +12,17 @@ type BaseEntity struct {
 	Name       string
 	Population int
 	Culture    *Culture
-	Type       byte // civ.ObjectType
+	Type       byte // ObjectType
 	*Storage
 	*GoverningPeople
 	*Infrastructure
 	*ConstructionQueue
 	*Military
-	Regions    []int
+	Regions   []int
+	regionSet map[int]struct{}
+	People    []*Person
 }
-	
+
 func (b BaseEntity) GetType() byte {
 	return b.Type
 }
@@ -30,8 +31,14 @@ func (b BaseEntity) GetID() int {
 	return b.ID
 }
 
-func (b BaseEntity) Ref() civ.ObjectReference {
-	return civ.ObjectReference{
+// GetRegionID returns the map region index for this entity (ID for stationary entities;
+// overridden by Tribe to return Tribe.RegionID).
+func (b BaseEntity) GetRegionID() int {
+	return b.ID
+}
+
+func (b BaseEntity) Ref() ObjectReference {
+	return ObjectReference{
 		ID:   b.ID,
 		Type: b.Type,
 	}
@@ -78,15 +85,26 @@ func (b *BaseEntity) GetRegions() []int {
 }
 
 func (b *BaseEntity) AddRegion(r int) {
-	for _, reg := range b.Regions {
-		if reg == r {
-			return
+	if b.regionSet == nil {
+		b.regionSet = make(map[int]struct{}, len(b.Regions)+8)
+		for _, existing := range b.Regions {
+			b.regionSet[existing] = struct{}{}
 		}
 	}
+	if _, ok := b.regionSet[r]; ok {
+		return
+	}
+	b.regionSet[r] = struct{}{}
 	b.Regions = append(b.Regions, r)
 }
 
 func (b *BaseEntity) RemoveRegion(r int) {
+	if b.regionSet != nil {
+		if _, ok := b.regionSet[r]; !ok {
+			return
+		}
+		delete(b.regionSet, r)
+	}
 	for i, reg := range b.Regions {
 		if reg == r {
 			b.Regions = append(b.Regions[:i], b.Regions[i+1:]...)
@@ -95,17 +113,38 @@ func (b *BaseEntity) RemoveRegion(r int) {
 	}
 }
 
+// ClearRegions resets the entity's owned regions list and lookup set.
+func (b *BaseEntity) ClearRegions() {
+	b.Regions = b.Regions[:0]
+	clear(b.regionSet)
+}
+
 func (b *BaseEntity) GetPeople() []*Person {
-	// TODO: Filter people by entity
-	return nil
+	// Return living people belonging to this entity.
+	var alive []*Person
+	for _, p := range b.People {
+		if p != nil && !p.Dead() {
+			alive = append(alive, p)
+		}
+	}
+	b.People = alive
+	return alive
 }
 
 func (b *BaseEntity) NewRandomPerson(m *Civ, gender geneticshuman.Gender) *Person {
-	return m.newRandomPersonAt(b.ID, b.Culture, gender, nil)
+	p := m.newRandomPersonAt(b.GetRegionID(), b.Culture, gender, nil)
+	if p != nil {
+		b.People = append(b.People, p)
+	}
+	return p
 }
 
 func (b *BaseEntity) NewRandomChild(m *Civ, gender geneticshuman.Gender, parent *Person) *Person {
-	return m.newRandomPersonAt(b.ID, b.Culture, gender, parent)
+	p := m.newRandomPersonAt(b.GetRegionID(), b.Culture, gender, parent)
+	if p != nil {
+		b.People = append(b.People, p)
+	}
+	return p
 }
 
 func (b *BaseEntity) String() string {
@@ -124,7 +163,7 @@ func (b *BaseEntity) Grow(nDays int, growthRate float64) {
 	}
 
 	// Cap population if it's a city.
-	if b.Type == civ.ObjectTypeCity {
+	if b.Type == ObjectTypeCity {
 		if maxPop := b.GetMaxPopulation(); b.Population > maxPop {
 			b.Population = maxPop
 		}

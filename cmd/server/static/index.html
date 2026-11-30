@@ -47,6 +47,9 @@
           <button id="btn-tribes" class="btn-toggle active" title="Toggle Tribes">
             <i data-lucide="users"></i> Tribes
           </button>
+          <button id="btn-storms" class="btn-toggle active" title="Toggle Live Storms & Droughts">
+            <i data-lucide="cloud-lightning"></i> Storms
+          </button>
         </div>
         
         <div class="sidebar-section" style="margin-top: 1rem;">
@@ -69,6 +72,12 @@
         <h2>Simulation</h2>
         <div class="simulation-controls">
           <div class="control-grid">
+            <button id="btn-tick-day" class="btn-secondary" title="Advance Weather 2 Days">
+              <i data-lucide="wind"></i> +2 Days
+            </button>
+            <button id="btn-watch-weather" class="btn-secondary" title="Animate Live Cyclones & Clouds">
+              <i data-lucide="cloud-rain"></i> <span id="weather-play-text">Watch</span>
+            </button>
             <button id="btn-tick-year" class="btn-secondary">
               <i data-lucide="calendar"></i> Year
             </button>
@@ -140,7 +149,8 @@
       'PlateCompression', 'Earthquakes', 'Volcanism', 'Rockslide', 'Flood',
       'ErosionA', 'ErosionB', 'Steepness', 'Slope', 'CityStates',
       'Empires', 'Cultures', 'Religions', 'Species', 'Plates',
-      'Elevation', 'Temperature', 'OceanTemp', 'Insolation', 'Population'
+      'Elevation', 'Temperature', 'OceanTemp', 'Insolation', 'Population',
+      'Suitability', 'SoilExhaustion', 'Tribes', 'CloudCover', 'EffectiveSunlight', 'Drought'
     ];
     
     const drawVectorModeNames = ['None', 'Wind', 'LocalWind', 'Currents'];
@@ -155,10 +165,13 @@
       drawShadows: false,
       drawAspectShadows: false,
       drawTribes: true,
+      drawStorms: true,
       displayModeBorders: 5,
       timeOfDay: 12,
       isSimulating: false,
-      simInterval: null
+      simInterval: null,
+      isWatchingWeather: false,
+      weatherInterval: null
     };
 
     // --- Biome Legend Data ---
@@ -196,6 +209,7 @@
     }).addTo(map);
 
     const geojsonLayer = L.geoJSON().addTo(map);
+    const weatherLayer = L.layerGroup().addTo(map);
 
     // --- UI population ---
     function initUI() {
@@ -289,6 +303,66 @@
             style: { color: 'white', opacity: 0.3, weight: 1 }
           }).addTo(geojsonLayer);
         });
+
+      reloadWeather();
+    }
+
+    function reloadWeather() {
+      weatherLayer.clearLayers();
+      if (!state.drawStorms) return;
+      fetch('api/weather')
+        .then(r => r.json())
+        .then(data => {
+          // Draw regional drought zones as dashed amber/red circles.
+          (data.droughts || []).forEach(dr => {
+            L.circle([dr.lat, dr.lon], {
+              radius: dr.radius_deg * 111000,
+              color: '#f59e0b',
+              fillColor: '#ef4444',
+              fillOpacity: 0.12 + dr.severity * 0.16,
+              weight: 1.5,
+              dashArray: '6, 4'
+            }).bindTooltip(`Drought (Severity ${Math.round(dr.severity * 100)}%, ${dr.days_left}d left)`).addTo(weatherLayer);
+          });
+
+          // Draw live cyclones, extratropical storms, and blizzards with tracks.
+          (data.storms || []).forEach(st => {
+            const isCyclone = st.kind === 0;
+            const isBlizzard = st.kind === 2;
+            const color = isCyclone ? '#ef4444' : (isBlizzard ? '#38bdf8' : '#a855f7');
+            const glyph = isCyclone ? '🌀' : (isBlizzard ? '❄️' : '🌩️');
+
+            if (st.track && st.track.length > 1) {
+              // Split track segments across antimeridian (+/-180°) to avoid horizontal wrap lines.
+              let seg = [st.track[0]];
+              for (let k = 1; k < st.track.length; k++) {
+                if (Math.abs(st.track[k][1] - st.track[k - 1][1]) > 180) {
+                  if (seg.length > 1) L.polyline(seg, { color, weight: 2, opacity: 0.65, dashArray: '4, 4' }).addTo(weatherLayer);
+                  seg = [st.track[k]];
+                } else {
+                  seg.push(st.track[k]);
+                }
+              }
+              if (seg.length > 1) L.polyline(seg, { color, weight: 2, opacity: 0.65, dashArray: '4, 4' }).addTo(weatherLayer);
+            }
+
+            L.circle([st.lat, st.lon], {
+              radius: st.radius_deg * 90000,
+              color,
+              fillColor: color,
+              fillOpacity: 0.12 + st.intensity * 0.18,
+              weight: 1.5
+            }).addTo(weatherLayer);
+
+            L.marker([st.lat, st.lon], {
+              icon: L.divIcon({
+                className: 'text-labels',
+                html: `<span style="color:${color};font-weight:600;text-shadow:0 1px 3px #000">${glyph} ${st.name} (Cat ${st.category})</span>`
+              })
+            }).bindTooltip(`${st.kind_name} ${st.name} — Cat ${st.category} (Intensity ${Math.round(st.intensity * 100)}%)`).addTo(weatherLayer);
+          });
+        })
+        .catch(() => {});
     }
 
     function showInfoPanel(props) {
@@ -313,6 +387,14 @@
         html += `
           <div class="info-row"><span class="info-label">Settled:</span><span>${props.settled}y ago</span></div>
           
+          <div class="info-section">
+            <h4>Climate & Weather</h4>
+            <div class="info-row"><span class="info-label">Cloud Cover:</span><span>${Math.round((props.cloudCover || 0) * 100)}%</span></div>
+            <div class="info-row"><span class="info-label">Effective Sunlight:</span><span>${Math.round((props.sunlight || 0) * 100)}%</span></div>
+            <div class="info-row"><span class="info-label">Harvest Yield:</span><span>${Math.round((props.harvestYield || 1) * 100)}%</span></div>
+            ${props.drought > 0.05 ? `<div class="info-row"><span class="info-label">Active Drought:</span><span style="color:#f59e0b">${Math.round(props.drought * 100)}%</span></div>` : ''}
+          </div>
+
           <div class="info-section">
             <h4>Economics</h4>
             <div class="info-row"><span class="info-label">Agriculture:</span><span>${props.agriculture?.toFixed(2) || '0.00'}</span></div>
@@ -385,6 +467,33 @@
       reloadGeoJSON();
     };
 
+    document.getElementById('btn-storms').onclick = (e) => {
+      state.drawStorms = !state.drawStorms;
+      e.target.closest('button').classList.toggle('active', state.drawStorms);
+      reloadWeather();
+    };
+
+    document.getElementById('btn-tick-day').onclick = () => {
+      fetch('tick_day?days=2').then(() => updateMap());
+    };
+
+    document.getElementById('btn-watch-weather').onclick = () => {
+      state.isWatchingWeather = !state.isWatchingWeather;
+      const btn = document.getElementById('btn-watch-weather');
+      const txt = document.getElementById('weather-play-text');
+      if (state.isWatchingWeather) {
+        btn.classList.add('active');
+        txt.innerText = 'Stop';
+        state.weatherInterval = setInterval(() => {
+          fetch('tick_day?days=2').then(() => updateMap());
+        }, 1400);
+      } else {
+        btn.classList.remove('active');
+        txt.innerText = 'Watch';
+        clearInterval(state.weatherInterval);
+      }
+    };
+
     document.getElementById('btn-tick-year').onclick = () => {
       fetch('tick_year').then(() => updateMap());
     };
@@ -446,6 +555,10 @@
       } else if (k === 'b') {
         state.displayModeBorders = (parseInt(state.displayModeBorders) + 1) % displayModeBordersNames.length;
         document.getElementById('borderSelect').value = state.displayModeBorders;
+        updateMap();
+      } else if (k === 'w') {
+        state.drawVectorMode = (parseInt(state.drawVectorMode) + 1) % drawVectorModeNames.length;
+        document.getElementById('vectorSelect').value = state.drawVectorMode;
         updateMap();
       } else if (k === 'r') document.getElementById('btn-rivers').click();
       else if (k === 't') document.getElementById('btn-trade').click();

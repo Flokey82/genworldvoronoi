@@ -20,18 +20,19 @@ go run . --use_globe=true
 ```
 
 ### 🕰️ Simulation Generation Modes
-When instantiating the simulation, the initial world's state is heavily influenced by the `SeedEntities` toggle in `civ.CivConfig`.
-- If `SeedEntities = false` (default "Cradle of Civilization"): The map begins mostly empty, and you can watch cities, states, and borders naturally grow, establish boundaries along natural geography, and clash over ticks.
-- If `SeedEntities = true` (Legacy Seeding): The map is pre-populated with established cultures, empires, and borders generated over the full landmass instantaneously via flood-filling algorithm upon startup.
+When instantiating the simulation, the initial world's state is heavily influenced by the `--seed_entities` flag (`SeedEntities` in `civ2.CivConfig`, default `true`).
+- If `--seed_entities=true` (default, Legacy Seeding): The map is pre-populated with established cultures, empires, and borders generated over the full landmass instantaneously via flood-filling upon startup.
+- If `--seed_entities=false` (Cradle of Civilization): The map begins with nomadic tribes in fertile cradles and pre-simulates 200 years so cities, states, and borders naturally emerge along geography.
 
 ## ⌨️ UI Controls
 
 When viewing the map in the browser, you can use the following keys to toggle visualizations:
 
-- **D**: Cycle through Display modes (Biomes, Height, Temperature, etc.)
-- **B**: Toggle Borders
-- **W**: Toggle Wind and other vectors
+- **D**: Cycle through Display modes (Biomes, Elevation, Temperature, Suitability, SoilExhaustion, Tribes, etc.)
+- **B**: Cycle Borders
+- **W**: Cycle Wind and ocean current vectors
 - **R**: Toggle Rivers
+- **T**: Toggle Trade Routes
 - **S**: Toggle Shadows (shaded relief)
 - **A**: Toggle Aspect shading (improved contrast for shadows)
 
