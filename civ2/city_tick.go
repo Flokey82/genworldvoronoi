@@ -10,6 +10,11 @@ func (m *Civ) tickCities(nDays int) {
 	for _, c := range m.Cities.Objects {
 		if c.Population == 0 {
 			m.Cultures.SetIDAt(c.ID, -1)
+			arch := ""
+			if c.Culture != nil && c.Culture.Architecture != nil {
+				arch = c.Culture.Architecture.StyleName
+			}
+			m.recordFallenCityRuin(c.Name, c.ID, "abandoned to the wilds", arch)
 			continue
 		}
 		if c.Culture != nil {

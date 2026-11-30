@@ -17,14 +17,11 @@ func (m *Civ) NewTribeWithCulture(region, population int, culture *Culture) *Tri
 		lang := genlanguage.GenLanguage(int64(m.getNextFactionID()))
 		culture = m.newCulture(region, lang, m.cultureFunc(region))
 	}
-	name := "Nomad Tribe"
-	if culture.Language != nil {
-		name = culture.Language.MakeName() + " Tribe"
-	}
+	clanName := m.GenerateTribeClanName(region, culture)
 	t := &Tribe{
 		BaseEntity: BaseEntity{
 			ID:                nextTribeID(),
-			Name:              name,
+			Name:              clanName,
 			Population:        population,
 			Culture:           culture,
 			Type:              ObjectTypeTribe,
@@ -34,6 +31,7 @@ func (m *Civ) NewTribeWithCulture(region, population int, culture *Culture) *Tri
 			ConstructionQueue: NewConstructionQueue(),
 			Military:          NewMilitary(),
 		},
+		ClanName:   clanName,
 		RegionID:   region,
 		Aggressive: m.Rand.Float64() < 0.5,
 	}

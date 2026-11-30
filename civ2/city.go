@@ -23,19 +23,23 @@ func (m *Civ) GetCity(id int) *City {
 
 func cityToTribe(c *City, n int) *Tribe {
 	n = min(n, c.Population)
+	clanName := "Exiles of " + c.Name
 	t := &Tribe{
 		BaseEntity: BaseEntity{
-			ID:              nextTribeID(),
-			Population:      n,
-			Culture:         c.Culture,
-			Type:            ObjectTypeTribe,
-			Storage:         c.Storage,
-			GoverningPeople: c.GoverningPeople,
+			ID:                nextTribeID(),
+			Name:              clanName,
+			Population:        n,
+			Culture:           c.Culture,
+			Type:              ObjectTypeTribe,
+			Storage:           c.Storage,
+			GoverningPeople:   c.GoverningPeople,
 			Infrastructure:    NewInfrastructure(),
 			ConstructionQueue: NewConstructionQueue(),
 			Military:          c.Military,
 		},
+		ClanName: clanName,
 		RegionID: c.ID,
+		Origin:   c,
 	}
 	t.Storage = NewStorage()
 

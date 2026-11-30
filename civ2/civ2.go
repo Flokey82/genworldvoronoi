@@ -63,6 +63,15 @@ type Civ struct {
 	Hooks          []*Hook
 	Rumors         []*Rumor
 	Schemes        []*Scheme
+	Houses         []*DynasticHouse
+	HouseFeuds     []*HouseFeud
+	CreationMyths  []*CreationMyth
+	Ballads        []*FolkBallad
+	Prophecies     []*Prophecy
+	Ruins          []*Ruin
+	Expeditions    []*Expedition
+	Plagues        []*Plague
+	Festivals      []*Festival
 	lastCultExpYr  int64
 	lastCultCount  int
 	Relationships  map[ObjectReference]map[ObjectReference]int
@@ -245,7 +254,11 @@ func (m *Civ) GenerateCivilization() {
 	}
 	log.Printf("Placed %d tribes", len(m.Tribes.Objects))
 
-	// 4. Tick the simulation 200 years to allow the world to evolve organically (Cradle Mode only).
+	// 4b. Seed ancient Pre-History Ruins & initial Creation Myths.
+	m.seedPreHistoryRuins()
+	m.ensureCreationMyths()
+
+	// 5. Tick the simulation 200 years to allow the world to evolve organically (Cradle Mode only).
 	if !m.SeedEntities {
 		log.Printf("Cradle Mode: Ticking simulation 200 years for organic growth...")
 		for i := 0; i < 200; i++ {
@@ -301,6 +314,13 @@ func (m *Civ) Tick() {
 	// Update Royal Courts / Tribal Councils and Crusader Kings-style Intrigue (Stress, Secrets, Rumors, Schemes).
 	m.tickCourts()
 	m.tickIntrigue()
+
+	// Update Living Legends (Dynastic Houses & Blood Feuds, Ruins & Expeditions, Plagues, Festivals, Folklore & Prophecies).
+	m.tickDynasties()
+	m.tickRuinsAndExpeditions()
+	m.tickPlagues()
+	m.tickFestivals()
+	m.tickFolklore()
 
 	// Keep Archive world registries synchronized.
 	m.Archive.SyncWorldState(m)

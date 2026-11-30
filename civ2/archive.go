@@ -120,6 +120,15 @@ type Archive struct {
 	Hooks         []*Hook         `json:"hooks,omitempty"`
 	Rumors        []*Rumor        `json:"rumors,omitempty"`
 	Schemes       []*Scheme       `json:"schemes,omitempty"`
+	Houses        []*DynasticHouse `json:"houses,omitempty"`
+	HouseFeuds    []*HouseFeud     `json:"house_feuds,omitempty"`
+	CreationMyths []*CreationMyth  `json:"creation_myths,omitempty"`
+	Ballads       []*FolkBallad    `json:"ballads,omitempty"`
+	Prophecies    []*Prophecy      `json:"prophecies,omitempty"`
+	Ruins         []*Ruin          `json:"ruins,omitempty"`
+	Expeditions   []*Expedition    `json:"expeditions,omitempty"`
+	Plagues       []*Plague        `json:"plagues,omitempty"`
+	Festivals     []*Festival      `json:"festivals,omitempty"`
 }
 
 // NewArchive creates an empty historical Archive.
@@ -373,6 +382,15 @@ func (a *Archive) SyncWorldState(m *Civ) {
 	a.Hooks = append([]*Hook(nil), m.Hooks...)
 	a.Rumors = append([]*Rumor(nil), m.Rumors...)
 	a.Schemes = append([]*Scheme(nil), m.Schemes...)
+	a.Houses = append([]*DynasticHouse(nil), m.Houses...)
+	a.HouseFeuds = append([]*HouseFeud(nil), m.HouseFeuds...)
+	a.CreationMyths = append([]*CreationMyth(nil), m.CreationMyths...)
+	a.Ballads = append([]*FolkBallad(nil), m.Ballads...)
+	a.Prophecies = append([]*Prophecy(nil), m.Prophecies...)
+	a.Ruins = append([]*Ruin(nil), m.Ruins...)
+	a.Expeditions = append([]*Expedition(nil), m.Expeditions...)
+	a.Plagues = append([]*Plague(nil), m.Plagues...)
+	a.Festivals = append([]*Festival(nil), m.Festivals...)
 }
 
 // GetPerson returns the archived record for person ID (living or deceased).
@@ -555,6 +573,15 @@ type archiveDump struct {
 	Hooks         []*Hook         `json:"hooks,omitempty"`
 	Rumors        []*Rumor        `json:"rumors,omitempty"`
 	Schemes       []*Scheme       `json:"schemes,omitempty"`
+	Houses        []*DynasticHouse `json:"houses,omitempty"`
+	HouseFeuds    []*HouseFeud     `json:"house_feuds,omitempty"`
+	CreationMyths []*CreationMyth  `json:"creation_myths,omitempty"`
+	Ballads       []*FolkBallad    `json:"ballads,omitempty"`
+	Prophecies    []*Prophecy      `json:"prophecies,omitempty"`
+	Ruins         []*Ruin          `json:"ruins,omitempty"`
+	Expeditions   []*Expedition    `json:"expeditions,omitempty"`
+	Plagues       []*Plague        `json:"plagues,omitempty"`
+	Festivals     []*Festival      `json:"festivals,omitempty"`
 }
 
 // SaveJSON persists the entire causal archive and world registries to a JSON file.
@@ -573,6 +600,15 @@ func (a *Archive) SaveJSON(path string) error {
 		Hooks:         a.Hooks,
 		Rumors:        a.Rumors,
 		Schemes:       a.Schemes,
+		Houses:        a.Houses,
+		HouseFeuds:    a.HouseFeuds,
+		CreationMyths: a.CreationMyths,
+		Ballads:       a.Ballads,
+		Prophecies:    a.Prophecies,
+		Ruins:         a.Ruins,
+		Expeditions:   a.Expeditions,
+		Plagues:       a.Plagues,
+		Festivals:     a.Festivals,
 	}
 	for _, p := range a.people {
 		cp := *p
@@ -621,5 +657,14 @@ func LoadJSON(path string) (*Archive, error) {
 	a.Hooks = dump.Hooks
 	a.Rumors = dump.Rumors
 	a.Schemes = dump.Schemes
+	a.Houses = dump.Houses
+	a.HouseFeuds = dump.HouseFeuds
+	a.CreationMyths = dump.CreationMyths
+	a.Ballads = dump.Ballads
+	a.Prophecies = dump.Prophecies
+	a.Ruins = dump.Ruins
+	a.Expeditions = dump.Expeditions
+	a.Plagues = dump.Plagues
+	a.Festivals = dump.Festivals
 	return a, nil
 }

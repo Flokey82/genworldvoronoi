@@ -199,6 +199,12 @@ func main() {
 	router.HandleFunc("/api/artifacts", apiArtifactsHandler)
 	router.HandleFunc("/api/magic", apiMagicHandler)
 	router.HandleFunc("/api/intrigue", apiIntrigueHandler)
+	router.HandleFunc("/api/houses", apiHousesHandler)
+	router.HandleFunc("/api/houses/{id}/crest.svg", apiHouseCrestSVGHandler)
+	router.HandleFunc("/api/folklore", apiFolkloreHandler)
+	router.HandleFunc("/api/world_events", apiWorldEventsHandler)
+	router.HandleFunc("/api/chronicle.md", apiChronicleMarkdownHandler)
+	router.HandleFunc("/api/chronicle.json", apiChronicleJSONDownloadHandler)
 	if useGlobe {
 		router.PathPrefix("/").Handler(http.FileServer(http.Dir("static_cesium")))
 	} else {
@@ -795,4 +801,167 @@ func apiIntrigueHandler(res http.ResponseWriter, req *http.Request) {
 	}
 	worldMu.RUnlock()
 	writeJSON(res, payload)
+}
+
+func apiHousesHandler(res http.ResponseWriter, req *http.Request) {
+	type houseDTO struct {
+		*civ2.DynasticHouse
+		Lat float64 `json:"lat"`
+		Lon float64 `json:"lon"`
+	}
+	worldMu.RLock()
+	houses := make([]houseDTO, 0, len(worldmap.Civ.Houses))
+	for _, h := range worldmap.Civ.Houses {
+		var lat, lon float64
+		if h.RegionID >= 0 && h.RegionID < len(worldmap.Geo.LatLon) {
+			lat, lon = worldmap.Geo.LatLon[h.RegionID][0], worldmap.Geo.LatLon[h.RegionID][1]
+		}
+		houses = append(houses, houseDTO{DynasticHouse: h, Lat: lat, Lon: lon})
+	}
+	feuds := append([]*civ2.HouseFeud(nil), worldmap.Civ.HouseFeuds...)
+	worldMu.RUnlock()
+	writeJSON(res, map[string]any{
+		"houses": houses,
+		"feuds":  feuds,
+	})
+}
+
+func apiHouseCrestSVGHandler(res http.ResponseWriter, req *http.Request) {
+	id, err := strconv.Atoi(mux.Vars(req)["id"])
+	if err != nil {
+		http.Error(res, "invalid house id", http.StatusBadRequest)
+		return
+	}
+	worldMu.RLock()
+	var svg string
+	for _, h := range worldmap.Civ.Houses {
+		if h.ID == id {
+			svg = h.RenderCrestSVG()
+			break
+		}
+	}
+	worldMu.RUnlock()
+	if svg == "" {
+		http.Error(res, "house not found", http.StatusNotFound)
+		return
+	}
+	res.Header().Set("Content-Type", "image/svg+xml")
+	_, _ = res.Write([]byte(svg))
+}
+
+func apiFolkloreHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	payload := map[string]any{
+		"creation_myths": append([]*civ2.CreationMyth(nil), worldmap.Civ.CreationMyths...),
+		"ballads":        append([]*civ2.FolkBallad(nil), worldmap.Civ.Ballads...),
+		"prophecies":     append([]*civ2.Prophecy(nil), worldmap.Civ.Prophecies...),
+	}
+	worldMu.RUnlock()
+	writeJSON(res, payload)
+}
+
+func apiWorldEventsHandler(res http.ResponseWriter, req *http.Request) {
+	type landmarkDTO struct {
+		Kind     string  `json:"kind"` // "wonder", "ruin", "mythic", "plague"
+		Name     string  `json:"name"`
+		Subtitle string  `json:"subtitle"`
+		Lat      float64 `json:"lat"`
+		Lon      float64 `json:"lon"`
+		Active   bool    `json:"active"`
+	}
+	worldMu.RLock()
+	var landmarks []landmarkDTO
+	for _, w := range worldmap.Civ.Wonders {
+		if w.RegionID >= 0 && w.RegionID < len(worldmap.Geo.LatLon) {
+			landmarks = append(landmarks, landmarkDTO{
+				Kind:     "wonder",
+				Name:     w.Name,
+				Subtitle: fmt.Sprintf("Wonder of %s (%s, Yr %d)", w.CityName, w.CultureName, w.BuiltYear),
+				Lat:      worldmap.Geo.LatLon[w.RegionID][0],
+				Lon:      worldmap.Geo.LatLon[w.RegionID][1],
+				Active:   true,
+			})
+		}
+	}
+	for _, ru := range worldmap.Civ.Ruins {
+		sub := fmt.Sprintf("%s · %s", ru.AgeKind, ru.ArchStyle)
+		if ru.Explored {
+			sub += fmt.Sprintf(" (Explored Yr %d by %s)", ru.ExploredYear, ru.ExplorerName)
+		}
+		landmarks = append(landmarks, landmarkDTO{
+			Kind:     "ruin",
+			Name:     ru.Name,
+			Subtitle: sub,
+			Lat:      ru.Lat,
+			Lon:      ru.Lon,
+			Active:   !ru.Explored,
+		})
+	}
+	for _, mt := range worldmap.Civ.MythicThreats {
+		if mt.RegionID >= 0 && mt.RegionID < len(worldmap.Geo.LatLon) {
+			sub := fmt.Sprintf("%s · Awakened Yr %d", mt.Kind, mt.AwakenedYear)
+			if !mt.Active {
+				sub = fmt.Sprintf("Slain Yr %d by %s", mt.SlainYear, mt.SlayerName)
+			}
+			landmarks = append(landmarks, landmarkDTO{
+				Kind:     "mythic",
+				Name:     mt.Name,
+				Subtitle: sub,
+				Lat:      worldmap.Geo.LatLon[mt.RegionID][0],
+				Lon:      worldmap.Geo.LatLon[mt.RegionID][1],
+				Active:   mt.Active,
+			})
+		}
+	}
+	for _, pl := range worldmap.Civ.Plagues {
+		if pl.Active {
+			for idx, cid := range pl.InfectedCityIDs {
+				if cid >= 0 && cid < len(worldmap.Geo.LatLon) {
+					cname := pl.OriginCityName
+					if idx < len(pl.InfectedCityNames) {
+						cname = pl.InfectedCityNames[idx]
+					}
+					landmarks = append(landmarks, landmarkDTO{
+						Kind:     "plague",
+						Name:     pl.Name,
+						Subtitle: fmt.Sprintf("%s active in %s (%d fallen)", pl.Strain, cname, pl.TotalDeaths),
+						Lat:      worldmap.Geo.LatLon[cid][0],
+						Lon:      worldmap.Geo.LatLon[cid][1],
+						Active:   true,
+					})
+				}
+			}
+		}
+	}
+	payload := map[string]any{
+		"ruins":       append([]*civ2.Ruin(nil), worldmap.Civ.Ruins...),
+		"expeditions": append([]*civ2.Expedition(nil), worldmap.Civ.Expeditions...),
+		"plagues":     append([]*civ2.Plague(nil), worldmap.Civ.Plagues...),
+		"festivals":   append([]*civ2.Festival(nil), worldmap.Civ.Festivals...),
+		"landmarks":   landmarks,
+	}
+	worldMu.RUnlock()
+	writeJSON(res, payload)
+}
+
+func apiChronicleMarkdownHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	md := worldmap.Civ.ExportChronicleMarkdown(40)
+	worldMu.RUnlock()
+	res.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	res.Header().Set("Content-Disposition", `attachment; filename="world_chronicle.md"`)
+	_, _ = res.Write([]byte(md))
+}
+
+func apiChronicleJSONDownloadHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	data, err := worldmap.Civ.ExportChronicleJSON(40)
+	worldMu.RUnlock()
+	if err != nil {
+		http.Error(res, "failed to encode chronicle json", http.StatusInternalServerError)
+		return
+	}
+	res.Header().Set("Content-Type", "application/json; charset=utf-8")
+	res.Header().Set("Content-Disposition", `attachment; filename="world_chronicle.json"`)
+	_, _ = res.Write(data)
 }

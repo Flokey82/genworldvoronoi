@@ -139,7 +139,7 @@ func (m *Civ) startNamedWar(attacker, defender peopleThing, casus CasusBelli, ca
 		if m.Rand.Float64() < 0.5 {
 			warName = fmt.Sprintf("The War of %s", motifs[m.Rand.Intn(len(motifs))])
 		} else {
-			warName = fmt.Sprintf("The %s–%s War", aName, dName)
+			warName = fmt.Sprintf("The %s–%s War", strings.TrimPrefix(aName, "The "), strings.TrimPrefix(dName, "The "))
 		}
 	}
 
@@ -306,9 +306,13 @@ func (m *Civ) resolveNamedBattle(attacker, defender peopleThing, attackerWon boo
 				highlight += fmt.Sprintf(" %s claimed the heirloom %s.", victor.Name(), looted.Name)
 			}
 
+			loserName := dName
+			if !attackerWon {
+				loserName = aName
+			}
 			ev := m.History.AddCausalEvent("battle",
 				fmt.Sprintf("%s (%s): %s prevailed over %s (%d fallen). %s",
-					battleName, w.Name, winnerName, dName, casualties, highlight),
+					battleName, w.Name, winnerName, loserName, casualties, highlight),
 				w.Ref(), EventMeta{
 					Participants: parts,
 					RegionID:     rec.RegionID,

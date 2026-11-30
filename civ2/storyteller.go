@@ -12,9 +12,10 @@ import (
 type StoryTone string
 
 const (
-	ToneTragic     StoryTone = "tragic"
-	ToneTriumphant StoryTone = "triumphant"
-	ToneEpic       StoryTone = "epic"
+	ToneTragic       StoryTone = "tragic"
+	ToneTriumphant   StoryTone = "triumphant"
+	ToneEpic         StoryTone = "epic"
+	ToneHeartwarming StoryTone = "heartwarming"
 )
 
 // StoryBeat is a single chronological milestone in a saga with map coordinates.
@@ -61,12 +62,19 @@ type WorldEra struct {
 
 // StoryBundle is a complete, LLM-ready and human-readable export of a world's legends.
 type StoryBundle struct {
-	CurrentYear int64           `json:"current_year"`
-	MagicLevel  string          `json:"magic_level"`
-	Eras        []WorldEra      `json:"eras"`
-	Stories     []*Story        `json:"stories"`
-	Heroes      []*PersonRecord `json:"heroes,omitempty"`
-	Villains    []*PersonRecord `json:"villains,omitempty"`
+	CurrentYear   int64            `json:"current_year"`
+	MagicLevel    string           `json:"magic_level"`
+	Eras          []WorldEra       `json:"eras"`
+	Stories       []*Story         `json:"stories"`
+	Heroes        []*PersonRecord  `json:"heroes,omitempty"`
+	Villains      []*PersonRecord  `json:"villains,omitempty"`
+	Houses        []*DynasticHouse `json:"houses,omitempty"`
+	CreationMyths []*CreationMyth  `json:"creation_myths,omitempty"`
+	Ballads       []*FolkBallad    `json:"ballads,omitempty"`
+	Prophecies    []*Prophecy      `json:"prophecies,omitempty"`
+	Ruins         []*Ruin          `json:"ruins,omitempty"`
+	Plagues       []*Plague        `json:"plagues,omitempty"`
+	Festivals     []*Festival      `json:"festivals,omitempty"`
 }
 
 func (m *Civ) regionLatLon(r int) (float64, float64) {
@@ -309,6 +317,29 @@ func (m *Civ) ExtractStories(toneFilter string, limit int) []*Story {
 	for _, w := range m.Wonders {
 		if st := m.composeWonderStory(w); st != nil {
 			stories = append(stories, st)
+		}
+	}
+
+	// 6. Multi-Generational Dynastic Blood Feuds.
+	for _, f := range m.HouseFeuds {
+		if st := m.composeHouseFeudStory(f); st != nil {
+			stories = append(stories, st)
+		}
+	}
+
+	// 7. Trade-Route Plagues & Healer Breakthroughs.
+	for _, pl := range m.Plagues {
+		if st := m.composePlagueStory(pl); st != nil {
+			stories = append(stories, st)
+		}
+	}
+
+	// 8. Fulfilled Prophecies.
+	for _, prop := range m.Prophecies {
+		if prop.Fulfilled {
+			if st := m.composeProphecyStory(prop); st != nil {
+				stories = append(stories, st)
+			}
 		}
 	}
 
@@ -588,7 +619,11 @@ func (m *Civ) composeWarStory(w *War) *Story {
 				Tags:     []string{"war", "battle"},
 			})
 			if idx < 3 {
-				fmt.Fprintf(&para, "In Year %d at %s, %s ", bt.Year, bt.Name, beatText)
+				proseBeat := fmt.Sprintf("%s triumphed (%d fallen).", bt.WinnerName, bt.Casualties)
+				if bt.Highlight != "" {
+					proseBeat += " " + bt.Highlight
+				}
+				fmt.Fprintf(&para, "In Year %d at %s, %s ", bt.Year, bt.Name, proseBeat)
 			}
 		}
 	}
@@ -791,13 +826,121 @@ func (m *Civ) composeWonderStory(w *Wonder) *Story {
 	}
 }
 
+func (m *Civ) composeHouseFeudStory(f *HouseFeud) *Story {
+	lat, lon := m.regionLatLon(f.RegionID)
+	cultName, archPhrase, _, _, _ := m.cultureContextAt(f.RegionID)
+	endY := f.EndYear
+	if f.Active {
+		endY = m.Geo.Calendar.GetYear()
+	}
+	tone := ToneTragic
+	prose := fmt.Sprintf("In Year %d, %s ignited between %s and %s beneath the %s of %s (%s).",
+		f.StartYear, f.Name, f.HouseAName, f.HouseBName, archPhrase, cultName, f.Cause)
+	if f.Active {
+		prose += fmt.Sprintf("\n\nThe vendetta still smolders after claiming %d lives between the two noble shields.", f.Casualties)
+	} else {
+		tone = ToneHeartwarming
+		prose += fmt.Sprintf("\n\nAfter %d lives were lost across bitter years, the feud finally closed in Year %d (%s).", f.Casualties, f.EndYear, f.Resolution)
+	}
+	return &Story{
+		ID:             fmt.Sprintf("feud-%d", f.ID),
+		Title:          f.Name,
+		Tone:           tone,
+		Kind:           "Blood Feud",
+		StartYear:      f.StartYear,
+		EndYear:        endY,
+		Score:          7.6 + float64(f.Casualties)*0.7,
+		RegionID:       f.RegionID,
+		Lat:            lat,
+		Lon:            lon,
+		CultureName:    cultName,
+		Protagonists:   []string{f.HouseAName, f.HouseBName},
+		Prose:          prose,
+		Beats:          []StoryBeat{{Year: f.StartYear, RegionID: f.RegionID, Lat: lat, Lon: lon, Text: prose, Tags: []string{"feud", "dynasty"}}},
+		CauseEventID:   f.CauseEventID,
+		EmotionalHooks: []string{"feud", "dynasty"},
+	}
+}
+
+func (m *Civ) composePlagueStory(pl *Plague) *Story {
+	lat, lon := m.regionLatLon(pl.OriginRegionID)
+	cultName, _, _, _, _ := m.cultureContextAt(pl.OriginRegionID)
+	endY := pl.EndYear
+	if pl.Active {
+		endY = m.Geo.Calendar.GetYear()
+	}
+	tone := ToneTragic
+	prose := fmt.Sprintf("In Year %d, %s (%s) broke out in %s and spread along the trade lanes across %d cities, claiming %d souls.",
+		pl.StartYear, pl.Name, pl.Strain, pl.OriginCityName, len(pl.InfectedCityIDs), pl.TotalDeaths)
+	var protags []string
+	if pl.Cured {
+		tone = ToneTriumphant
+		protags = append(protags, pl.CuredByName)
+		prose += fmt.Sprintf("\n\nIn Year %d, %s turned the tide by brewing %s, breaking the epidemic and earning renown as a savior of the realm.",
+			pl.EndYear, pl.CuredByName, pl.RemedyUsed)
+	} else if !pl.Active {
+		prose += fmt.Sprintf("\n\nThe sickness finally burned itself out in Year %d, leaving quiet quays and scarred memories.", pl.EndYear)
+	} else {
+		prose += "\n\nPhysicians and shamans still race to discover a remedy as merchant ships carry rumors of empty streets."
+	}
+	return &Story{
+		ID:             fmt.Sprintf("plague-%d", pl.ID),
+		Title:          fmt.Sprintf("The Visitation of %s", pl.Name),
+		Tone:           tone,
+		Kind:           "Plague Chronicle",
+		StartYear:      pl.StartYear,
+		EndYear:        endY,
+		Score:          8.4 + float64(len(pl.InfectedCityIDs))*0.4,
+		RegionID:       pl.OriginRegionID,
+		Lat:            lat,
+		Lon:            lon,
+		CultureName:    cultName,
+		Protagonists:   protags,
+		Prose:          prose,
+		Beats:          []StoryBeat{{Year: pl.StartYear, RegionID: pl.OriginRegionID, Lat: lat, Lon: lon, Text: prose, Tags: []string{"plague", "trade"}}},
+		CauseEventID:   pl.CauseEventID,
+		EmotionalHooks: []string{"plague", "calamity"},
+	}
+}
+
+func (m *Civ) composeProphecyStory(prop *Prophecy) *Story {
+	lat, lon := m.regionLatLon(prop.RegionID)
+	prose := fmt.Sprintf("In Year %d, seer %s of %s spoke '%s': \"%s\"\n\n%s (Year %d).",
+		prop.SpokenYear, prop.ProphetName, prop.CultureName, prop.Title, prop.Text, prop.FulfillmentText, prop.FulfilledYear)
+	return &Story{
+		ID:             fmt.Sprintf("prophecy-%d", prop.ID),
+		Title:          fmt.Sprintf("Prophecy Fulfilled: %s", prop.Title),
+		Tone:           ToneEpic,
+		Kind:           "Prophecy",
+		StartYear:      prop.SpokenYear,
+		EndYear:        prop.FulfilledYear,
+		Score:          9.2,
+		RegionID:       prop.RegionID,
+		Lat:            lat,
+		Lon:            lon,
+		CultureName:    prop.CultureName,
+		Protagonists:   []string{prop.ProphetName},
+		Prose:          prose,
+		Beats:          []StoryBeat{{Year: prop.SpokenYear, RegionID: prop.RegionID, Lat: lat, Lon: lon, Text: prop.Text, Tags: []string{"prophecy"}}, {Year: prop.FulfilledYear, RegionID: prop.RegionID, Lat: lat, Lon: lon, Text: prop.FulfillmentText, Tags: []string{"prophecy", "triumph"}}},
+		CauseEventID:   prop.SpokenEventID,
+		EmotionalHooks: []string{"prophecy", "mythic"},
+	}
+}
+
 // BuildStoryBundle compiles the complete exportable chronicle bundle (JSON/LLM-ready).
 func (m *Civ) BuildStoryBundle(limit int) *StoryBundle {
 	bundle := &StoryBundle{
-		CurrentYear: m.Geo.Calendar.GetYear(),
-		MagicLevel:  m.MagicLevel.String(),
-		Eras:        m.ComputeEras(),
-		Stories:     m.ExtractStories("all", limit),
+		CurrentYear:   m.Geo.Calendar.GetYear(),
+		MagicLevel:    m.MagicLevel.String(),
+		Eras:          m.ComputeEras(),
+		Stories:       m.ExtractStories("all", limit),
+		Houses:        m.Houses,
+		CreationMyths: m.CreationMyths,
+		Ballads:       m.Ballads,
+		Prophecies:    m.Prophecies,
+		Ruins:         m.Ruins,
+		Plagues:       m.Plagues,
+		Festivals:     m.Festivals,
 	}
 	allPeople := m.Archive.SearchPeople(PersonQuery{})
 	var heroes, villains []*PersonRecord
@@ -836,9 +979,50 @@ func (m *Civ) ExportChronicleMarkdown(limit int) string {
 	for _, era := range bundle.Eras {
 		fmt.Fprintf(&b, "- **%s** (Years %d–%d, %d events): %s\n", era.Name, era.StartYear, era.EndYear, era.EventCount, era.Summary)
 	}
+	if len(bundle.Houses) > 0 {
+		b.WriteString("\n## Great Dynastic Houses\n")
+		for i, h := range bundle.Houses {
+			if i >= 10 {
+				break
+			}
+			fmt.Fprintf(&b, "- **%s** (*\"%s\"*) — %s · Renown %.0f · %d living / %d total\n", h.Name, h.Motto, h.CultureName, h.Renown, h.LivingCount, h.TotalMembers)
+		}
+	}
+	if len(bundle.CreationMyths) > 0 {
+		b.WriteString("\n## Creation Myths\n")
+		for i, cm := range bundle.CreationMyths {
+			if i >= 6 {
+				break
+			}
+			fmt.Fprintf(&b, "- **%s** (*%s*): %s\n", cm.Title, cm.CultureName, cm.Text)
+		}
+	}
+	if len(bundle.Prophecies) > 0 {
+		b.WriteString("\n## Prophecies\n")
+		for _, prop := range bundle.Prophecies {
+			status := "Unfulfilled"
+			if prop.Fulfilled {
+				status = fmt.Sprintf("Fulfilled Year %d", prop.FulfilledYear)
+			}
+			fmt.Fprintf(&b, "- **%s** (*%s*, spoken Year %d by %s): \"%s\"\n", prop.Title, status, prop.SpokenYear, prop.ProphetName, prop.Text)
+		}
+	}
 	b.WriteString("\n## Great Sagas\n\n")
 	for _, st := range bundle.Stories {
 		fmt.Fprintf(&b, "### %s *(%s · %s · Years %d–%d)*\n\n%s\n\n", st.Title, st.Kind, st.Tone, st.StartYear, st.EndYear, st.Prose)
+	}
+	if len(bundle.Ballads) > 0 {
+		b.WriteString("\n## Folk Ballads\n\n")
+		for i, bal := range bundle.Ballads {
+			if i >= 6 {
+				break
+			}
+			fmt.Fprintf(&b, "### %s *(Year %d · %s · sung over %s)*\n\n", bal.Title, bal.Year, bal.BardName, bal.SungOver)
+			for _, v := range bal.Verses {
+				fmt.Fprintf(&b, "> %s\n", v)
+			}
+			b.WriteString("\n")
+		}
 	}
 	return b.String()
 }
@@ -865,5 +1049,10 @@ func lowerFirst(s string) string {
 	if len(s) == 0 {
 		return s
 	}
-	return strings.ToLower(s[:1]) + s[1:]
+	for _, pref := range []string{"The ", "A ", "An ", "In ", "Holding ", "Despite ", "After ", "Before ", "Over ", "With ", "Driven ", "Scandal "} {
+		if strings.HasPrefix(s, pref) {
+			return strings.ToLower(s[:1]) + s[1:]
+		}
+	}
+	return s
 }

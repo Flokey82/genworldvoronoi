@@ -16,18 +16,21 @@ func (s *Settlement) Grow(nDays int) {
 // ToTribe causes the settlement to be (partially) abandoned and a new tribe to be created.
 func (s *Settlement) ToTribe(n int) *Tribe {
 	n = min(n, s.Population)
+	clanName := "Wanderers of " + s.Name
 	t := &Tribe{
 		BaseEntity: BaseEntity{
-			ID:              nextTribeID(),
-			Population:      n,
-			Culture:         s.Culture, // Switch to nomadic?
-			Type:            ObjectTypeTribe,
-			Storage:         s.Storage, // TODO: We can't take everything with us.
-			GoverningPeople: s.GoverningPeople,
+			ID:                nextTribeID(),
+			Name:              clanName,
+			Population:        n,
+			Culture:           s.Culture, // Switch to nomadic?
+			Type:              ObjectTypeTribe,
+			Storage:           s.Storage, // TODO: We can't take everything with us.
+			GoverningPeople:   s.GoverningPeople,
 			Infrastructure:    NewInfrastructure(),
 			ConstructionQueue: NewConstructionQueue(),
 			Military:          s.Military,
 		},
+		ClanName: clanName,
 		RegionID: s.ID,
 	}
 

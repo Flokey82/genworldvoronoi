@@ -16,6 +16,7 @@ func nextTribeID() int {
 // Tribe represents a tribe in the simulation.
 type Tribe struct {
 	BaseEntity
+	ClanName   string
 	RegionID   int
 	Aggressive bool
 	Path       *Path
@@ -28,12 +29,17 @@ func (t *Tribe) GetRegionID() int {
 	return t.RegionID
 }
 
-
 func (t *Tribe) Name() string {
-	if t.Origin != nil {
-		return fmt.Sprintf("T %d (%s)", t.ID, t.Origin.Name)
+	if t.ClanName != "" {
+		return t.ClanName
 	}
-	return fmt.Sprintf("T %d", t.ID)
+	if t.Origin != nil {
+		return fmt.Sprintf("Exiles of %s", t.Origin.Name)
+	}
+	if t.BaseEntity.Name != "" {
+		return t.BaseEntity.Name
+	}
+	return fmt.Sprintf("Clan %d", t.ID)
 }
 
 // ToSettlement converts the tribe to a settlement.

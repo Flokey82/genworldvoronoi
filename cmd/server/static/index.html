@@ -66,6 +66,7 @@
     .ld-badge.tragic { background: rgba(239,68,68,0.22); color: #fca5a5; }
     .ld-badge.triumphant { background: rgba(34,197,94,0.22); color: #86efac; }
     .ld-badge.epic { background: rgba(245,158,11,0.22); color: #fcd34d; }
+    .ld-badge.heartwarming { background: rgba(236,72,153,0.22); color: #f9a8d4; }
     .ld-prose { white-space: pre-line; color: #cbd5e1; margin: 6px 0; }
     .ld-meta { font-size: 0.74rem; color: #94a3b8; }
     .ld-swatch {
@@ -75,12 +76,32 @@
     .ld-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.4); display: inline-block; }
     .ld-fly {
       background: rgba(59,130,246,0.2); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);
-      border-radius: 6px; padding: 3px 8px; font-size: 0.7rem; cursor: pointer; white-space: nowrap;
+      border-radius: 6px; padding: 3px 8px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; text-decoration: none;
     }
     .ld-fly:hover { background: rgba(59,130,246,0.4); }
     .ld-arch-row { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
     .ld-arch-row img { width: 150px; height: 112px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.25); flex-shrink: 0; }
+    .ld-crest-row { display: flex; gap: 12px; align-items: center; margin: 6px 0; }
+    .ld-crest-row img { width: 64px; height: 74px; flex-shrink: 0; filter: drop-shadow(0 3px 6px rgba(0,0,0,0.45)); }
+    .ld-verse {
+      border-left: 3px solid #f59e0b; padding: 6px 10px; margin: 6px 0;
+      background: rgba(15,23,42,0.55); border-radius: 0 6px 6px 0; font-style: italic; color: #e2e8f0;
+    }
+    .ld-link { color: #93c5fd; cursor: pointer; text-decoration: underline dotted rgba(147,197,253,0.55); }
+    .ld-link:hover { color: #bfdbfe; }
     .ld-section-lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin: 8px 0 3px; font-weight: 600; }
+    #bio-modal-backdrop {
+      position: fixed; inset: 0; z-index: 1500; display: none;
+      align-items: center; justify-content: center;
+      background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px);
+    }
+    #bio-modal-backdrop.open { display: flex; }
+    #bio-modal {
+      width: min(560px, 92vw); max-height: 84vh; display: flex; flex-direction: column;
+      background: rgba(15, 23, 42, 0.97); border: 1px solid rgba(148,163,184,0.28);
+      border-radius: 14px; color: #e2e8f0; box-shadow: 0 24px 60px rgba(0,0,0,0.65); overflow: hidden;
+    }
+    #bio-modal-body { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
   </style>
 </head>
 <body>
@@ -120,6 +141,9 @@
           </button>
           <button id="btn-storms" class="btn-toggle active" title="Toggle Live Storms & Droughts">
             <i data-lucide="cloud-lightning"></i> Storms
+          </button>
+          <button id="btn-landmarks" class="btn-toggle active" title="Toggle Wonders, Ruins, Mythic Beasts & Plagues">
+            <i data-lucide="compass"></i> Legends
           </button>
         </div>
         
@@ -214,12 +238,17 @@
       <div class="ld-header">
         <h2><i data-lucide="book-open"></i> Legends &amp; World Atlas</h2>
         <div style="display:flex; gap:6px; align-items:center;">
+          <a href="api/chronicle.md" class="ld-fly" title="Download Chronicle Book (.md)">↓ .MD</a>
+          <a href="api/chronicle.json" class="ld-fly" title="Download Full Chronicle (.json)">↓ .JSON</a>
           <button id="btn-refresh-legends" class="ld-fly" title="Refresh">Refresh</button>
           <button id="btn-close-legends" class="btn-close"><i data-lucide="x"></i></button>
         </div>
       </div>
       <div class="ld-tabs" id="ld-tabs">
         <button class="ld-tab active" data-tab="stories">Stories</button>
+        <button class="ld-tab" data-tab="houses">Houses</button>
+        <button class="ld-tab" data-tab="folklore">Myths &amp; Songs</button>
+        <button class="ld-tab" data-tab="world">Ruins &amp; Plagues</button>
         <button class="ld-tab" data-tab="cultures">Cultures</button>
         <button class="ld-tab" data-tab="ecology">Ecology</button>
         <button class="ld-tab" data-tab="people">Heroes &amp; Villains</button>
@@ -229,9 +258,20 @@
       </div>
       <div class="ld-subfilters" id="ld-subfilters"></div>
       <div class="ld-body" id="ld-body">
-        <div class="ld-meta">Open after ticking history to browse emergent sagas, cultures, and species.</div>
+        <div class="ld-meta">Open after ticking history to browse emergent sagas, cultures, houses, myths, and ruins.</div>
       </div>
     </section>
+
+    <!-- Character Biography Modal -->
+    <div id="bio-modal-backdrop" role="dialog" aria-modal="true" aria-label="Character Biography">
+      <div id="bio-modal">
+        <div class="ld-header">
+          <h2 id="bio-modal-title">Biography</h2>
+          <button id="btn-close-bio" class="btn-close"><i data-lucide="x"></i></button>
+        </div>
+        <div id="bio-modal-body"></div>
+      </div>
+    </div>
   </div>
 
   <!-- Scripts -->
@@ -593,11 +633,11 @@
     };
 
     document.getElementById('btn-tick-year').onclick = () => {
-      fetch('tick_year').then(() => { updateMap(); if (legendsDrawer.classList.contains('open')) loadLegendsTab(); });
+      fetch('tick_year').then(() => { updateMap(); reloadLandmarks(); if (legendsDrawer.classList.contains('open')) loadLegendsTab(); });
     };
 
     document.getElementById('btn-tick-century').onclick = () => {
-      fetch('tick_century').then(() => { updateMap(); if (legendsDrawer.classList.contains('open')) loadLegendsTab(); });
+      fetch('tick_century').then(() => { updateMap(); reloadLandmarks(); if (legendsDrawer.classList.contains('open')) loadLegendsTab(); });
     };
 
     document.getElementById('btn-play-pause').onclick = () => {
@@ -665,6 +705,96 @@
       else if (k === 'l') toggleLegendsDrawer();
     }
 
+    // --- Landmarks & Legends Map Overlay (Wonders, Ruins, Mythic Beasts, Plagues) ---
+    let showLandmarks = true;
+    const landmarksLayer = L.layerGroup().addTo(map);
+    const btnLandmarks = document.getElementById('btn-landmarks');
+    if (btnLandmarks) {
+      btnLandmarks.onclick = () => {
+        showLandmarks = !showLandmarks;
+        btnLandmarks.classList.toggle('active', showLandmarks);
+        if (showLandmarks) { landmarksLayer.addTo(map); reloadLandmarks(); }
+        else map.removeLayer(landmarksLayer);
+      };
+    }
+
+    async function reloadLandmarks() {
+      if (!showLandmarks) return;
+      try {
+        const data = await fetch('api/world_events').then(r => r.json());
+        landmarksLayer.clearLayers();
+        const styleMap = {
+          wonder: { color: '#facc15', fill: '#eab308', glyph: '★', label: 'Wonder' },
+          ruin:   { color: '#cbd5e1', fill: '#64748b', glyph: '🏛', label: 'Ruin' },
+          mythic: { color: '#f87171', fill: '#dc2626', glyph: '🐉', label: 'Mythic' },
+          plague: { color: '#a3e635', fill: '#65a30d', glyph: '☣', label: 'Plague' }
+        };
+        (data.landmarks || []).forEach(lm => {
+          if (typeof lm.lat !== 'number' || typeof lm.lon !== 'number' || (lm.lat === 0 && lm.lon === 0)) return;
+          const st = styleMap[lm.kind] || styleMap.ruin;
+          const opacity = lm.active ? 0.92 : 0.45;
+          const m = L.circleMarker([lm.lat, lm.lon], {
+            radius: lm.kind === 'wonder' ? 7 : 6,
+            color: st.color, fillColor: st.fill, fillOpacity: opacity, weight: 2
+          });
+          m.bindPopup(`<div><strong>${st.glyph} ${escHtml(lm.name)}</strong><br/><span style="font-size:0.8em;color:#475569;">${escHtml(lm.subtitle)}</span></div>`);
+          m.addTo(landmarksLayer);
+        });
+      } catch (e) { /* non-fatal overlay refresh */ }
+    }
+
+    // --- Character Biography Modal ---
+    const bioBackdrop = document.getElementById('bio-modal-backdrop');
+    const bioTitle = document.getElementById('bio-modal-title');
+    const bioBody = document.getElementById('bio-modal-body');
+    document.getElementById('btn-close-bio').onclick = () => bioBackdrop.classList.remove('open');
+    bioBackdrop.onclick = (e) => { if (e.target === bioBackdrop) bioBackdrop.classList.remove('open'); };
+
+    async function openPersonBio(id) {
+      if (!id) return;
+      bioBackdrop.classList.add('open');
+      bioTitle.textContent = 'Loading Biography...';
+      bioBody.innerHTML = '<div class="ld-meta">Fetching archived life record...</div>';
+      try {
+        const b = await fetch(`api/people/${id}`).then(r => r.json());
+        const p = b.person || {};
+        bioTitle.textContent = `${p.title ? p.title + ' ' : ''}${p.full_name || 'Unknown'}${p.alive ? '' : ' †'}`;
+        const linkOf = (rel) => rel ? `<span class="ld-link" onclick="openPersonBio(${rel.id})">${escHtml(rel.full_name)}</span>` : '—';
+        const kids = (b.children || []).map(c => linkOf(c)).join(', ') || 'None';
+        bioBody.innerHTML = `
+          <div class="ld-card">
+            <div>
+              ${p.archetype ? `<span class="ld-badge epic">${escHtml(p.archetype)}</span>` : ''}
+              ${p.education ? `<span class="ld-badge">${escHtml(p.education)}</span>` : ''}
+              ${p.court_role ? `<span class="ld-badge">${escHtml(p.court_role)} · ${escHtml(p.court_entity||'')}</span>` : ''}
+              ${p.arcane_school ? `<span class="ld-badge">${escHtml(p.arcane_school)}</span>` : ''}
+            </div>
+            <div class="ld-meta" style="margin-top:6px;">
+              ${escHtml(p.culture_name || 'Unknown Culture')} · Born Yr ${p.birth_year} · Age ${p.age} · ${p.alive ? 'Living' : ('Died Yr ' + p.death_year + ' (' + escHtml(p.cause_of_death || 'natural causes') + ')')}
+            </div>
+            <div class="ld-meta">Karma ${(p.karma||0).toFixed(2)} · Renown ${(p.popularity||0).toFixed(2)} · Stress ${Math.round(p.stress||0)}</div>
+            <div class="ld-section-lbl">Family Lineage</div>
+            <div class="ld-meta" style="color:#cbd5e1;">
+              <strong>Father:</strong> ${linkOf(b.father)} · <strong>Mother:</strong> ${linkOf(b.mother)}<br/>
+              <strong>Spouse:</strong> ${linkOf(b.spouse)}<br/>
+              <strong>Children:</strong> ${kids}
+            </div>
+            ${(p.upbringing_notes && p.upbringing_notes.length) ? `<div class="ld-section-lbl">Formative Upbringing</div><div class="ld-meta" style="color:#cbd5e1;">${p.upbringing_notes.map(n => '• ' + escHtml(n)).join('<br/>')}</div>` : ''}
+            ${(p.vows && p.vows.length) ? `<div class="ld-section-lbl">Sworn Vows</div><div class="ld-meta" style="color:#cbd5e1;">${p.vows.map(v => '• ' + escHtml(v.description)).join('<br/>')}</div>` : ''}
+            ${(p.artifacts && p.artifacts.length) ? `<div class="ld-section-lbl">Heirlooms</div><div class="ld-meta" style="color:#cbd5e1;">${escHtml(p.artifacts.join(', '))}</div>` : ''}
+          </div>
+          <div class="ld-section-lbl">Life Chronicle (${(b.events||[]).length} events)</div>
+          ${(b.events || []).length ? (b.events || []).slice(-18).map(ev => `
+            <div class="ld-card" style="padding:8px 10px;">
+              <div class="ld-meta"><strong>Year ${ev.year}</strong> · <span class="ld-badge">${escHtml(ev.type)}</span></div>
+              <div class="ld-meta" style="color:#e2e8f0; margin-top:2px;">${escHtml(ev.message)}</div>
+            </div>`).join('') : '<div class="ld-meta">No individual events archived.</div>'}
+        `;
+      } catch (err) {
+        bioBody.innerHTML = `<div class="ld-card">Could not load biography: ${escHtml(err.message)}</div>`;
+      }
+    }
+
     // --- Legends & World Atlas Drawer ---
     const legendsDrawer = document.getElementById('legends-drawer');
     const ldBody = document.getElementById('ld-body');
@@ -725,7 +855,8 @@
         if (legendsTab === 'stories') {
           renderSubFilters([
             {id:'all', label:'All Sagas'}, {id:'tragic', label:'Heartbreaking'},
-            {id:'triumphant', label:'Triumphant'}, {id:'epic', label:'Epic'}
+            {id:'triumphant', label:'Triumphant'}, {id:'heartwarming', label:'Heartwarming'},
+            {id:'epic', label:'Epic'}
           ]);
           const data = await fetch(`api/stories?tone=${encodeURIComponent(legendsSubFilter)}&limit=30`).then(r => r.json());
           const list = data.stories || [];
@@ -748,6 +879,120 @@
               ${(s.protagonists && s.protagonists.length) ? `<div class="ld-meta"><strong>Cast:</strong> ${escHtml(s.protagonists.slice(0,5).join(', '))}</div>` : ''}
             </div>
           `).join('');
+        } else if (legendsTab === 'houses') {
+          renderSubFilters([
+            {id:'all', label:'Dynastic Houses'}, {id:'feuds', label:'Blood Feuds'}
+          ]);
+          const data = await fetch('api/houses').then(r => r.json());
+          if (legendsSubFilter === 'feuds') {
+            const feuds = data.feuds || [];
+            ldBody.innerHTML = feuds.length ? feuds.map(f => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(f.name)} <span class="ld-badge ${f.active ? 'tragic' : 'heartwarming'}">${f.active ? 'Raging' : 'Reconciled'}</span></div>
+                <div class="ld-meta">Years ${f.start_year}–${f.end_year || 'present'} · ${f.casualties} fallen</div>
+                <div class="ld-meta" style="color:#cbd5e1; margin-top:4px;"><strong>Spark:</strong> ${escHtml(f.cause)}</div>
+                ${f.resolution ? `<div class="ld-meta" style="color:#86efac; margin-top:4px;"><strong>Resolution:</strong> ${escHtml(f.resolution)}</div>` : ''}
+              </div>`).join('') : '<div class="ld-meta">No blood feuds between houses yet.</div>';
+          } else {
+            const houses = data.houses || [];
+            ldBody.innerHTML = houses.length ? houses.map(h => `
+              <div class="ld-card">
+                <div class="ld-card-head">
+                  <div>
+                    <div class="ld-title">${escHtml(h.name)} <span class="ld-badge epic">Renown ${Math.round(h.renown||0)}</span></div>
+                    <div class="ld-meta">${escHtml(h.culture_name)}${h.seat_city_name ? ' · Seat: ' + escHtml(h.seat_city_name) : ''} · Founded Yr ${h.founded_year}</div>
+                  </div>
+                  <button class="ld-fly" onclick="flyToLocation(${h.lat}, ${h.lon}, '${escHtml(h.name)}')">Locate</button>
+                </div>
+                <div class="ld-crest-row">
+                  <img src="api/houses/${h.id}/crest.svg" alt="${escHtml(h.name)} Coat of Arms" />
+                  <div>
+                    <div style="font-style:italic; color:#fcd34d; margin-bottom:4px;">“${escHtml(h.motto)}”</div>
+                    <div class="ld-meta">Founder: <span class="ld-link" onclick="openPersonBio(${h.founder_id})">${escHtml(h.founder_name)}</span></div>
+                    <div class="ld-meta">Members: ${h.living_count} living / ${h.total_members} across history · Charge: ${escHtml((h.heraldry||{}).charge_label||'')}</div>
+                    ${(h.heirlooms && h.heirlooms.length) ? `<div class="ld-meta" style="color:#cbd5e1;"><strong>Heirlooms:</strong> ${escHtml(h.heirlooms.join(', '))}</div>` : ''}
+                  </div>
+                </div>
+              </div>`).join('') : '<div class="ld-meta">No great dynastic houses established yet. Tick a century to see noble lineages emerge!</div>';
+          }
+        } else if (legendsTab === 'folklore') {
+          renderSubFilters([
+            {id:'all', label:'Creation Myths'}, {id:'ballads', label:'Folk Ballads'}, {id:'prophecies', label:'Prophecies'}
+          ]);
+          const data = await fetch('api/folklore').then(r => r.json());
+          if (legendsSubFilter === 'ballads') {
+            const list = data.ballads || [];
+            ldBody.innerHTML = list.length ? list.slice().reverse().map(b => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(b.title)} <span class="ld-badge ${escHtml(b.tone)}">${escHtml(b.tone)}</span></div>
+                <div class="ld-meta">Year ${b.year} · Composed by ${escHtml(b.bard_name)} · Sung over ${escHtml(b.sung_over)}</div>
+                <div class="ld-verse">${(b.verses||[]).map(v => escHtml(v)).join('<br/>')}</div>
+              </div>`).join('') : '<div class="ld-meta">No folk ballads composed yet.</div>';
+          } else if (legendsSubFilter === 'prophecies') {
+            const list = data.prophecies || [];
+            ldBody.innerHTML = list.length ? list.slice().reverse().map(p => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(p.title)} <span class="ld-badge ${p.fulfilled ? 'triumphant' : 'epic'}">${p.fulfilled ? 'Fulfilled Yr ' + p.fulfilled_year : 'Standing'}</span></div>
+                <div class="ld-meta">Spoken Year ${p.spoken_year} by <span class="ld-link" onclick="openPersonBio(${p.prophet_id})">${escHtml(p.prophet_name)}</span> (${escHtml(p.culture_name)})</div>
+                <div class="ld-verse">“${escHtml(p.text)}”</div>
+                ${p.fulfilled_text || p.fulfillment_text ? `<div class="ld-meta" style="color:#86efac;"><strong>Fulfillment:</strong> ${escHtml(p.fulfillment_text)}</div>` : ''}
+              </div>`).join('') : '<div class="ld-meta">No prophecies spoken yet.</div>';
+          } else {
+            const list = data.creation_myths || [];
+            ldBody.innerHTML = list.length ? list.map(cm => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(cm.title)} <span class="ld-badge">${escHtml(cm.culture_name)}</span><span class="ld-badge epic">${escHtml(cm.origin_element)}</span></div>
+                <div class="ld-meta">Totem: ${escHtml(cm.totem_creature)}</div>
+                <div class="ld-prose">${escHtml(cm.text)}</div>
+              </div>`).join('') : '<div class="ld-meta">No creation myths recorded yet.</div>';
+          }
+        } else if (legendsTab === 'world') {
+          renderSubFilters([
+            {id:'all', label:'Ancient Ruins'}, {id:'expeditions', label:'Expeditions'},
+            {id:'plagues', label:'Plagues & Cures'}, {id:'festivals', label:'Festivals'}
+          ]);
+          const data = await fetch('api/world_events').then(r => r.json());
+          if (legendsSubFilter === 'expeditions') {
+            const list = data.expeditions || [];
+            ldBody.innerHTML = list.length ? list.slice().reverse().map(ex => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(ex.name)} <span class="ld-badge ${ex.outcome==='Cursed Awakening'?'tragic':'triumphant'}">${escHtml(ex.outcome)}</span></div>
+                <div class="ld-meta">Year ${ex.start_year} · Led by <span class="ld-link" onclick="openPersonBio(${ex.leader_id})">${escHtml(ex.leader_name)}</span> of ${escHtml(ex.sponsor_city)}</div>
+                <div class="ld-prose">${escHtml(ex.summary)}</div>
+              </div>`).join('') : '<div class="ld-meta">No ruin expeditions launched yet.</div>';
+          } else if (legendsSubFilter === 'plagues') {
+            const list = data.plagues || [];
+            ldBody.innerHTML = list.length ? list.slice().reverse().map(pl => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(pl.name)} <span class="ld-badge ${pl.active?'tragic':(pl.cured?'triumphant':'epic')}">${pl.active ? 'Active' : (pl.cured ? 'Cured Yr ' + pl.end_year : 'Subsided Yr ' + pl.end_year)}</span></div>
+                <div class="ld-meta">${escHtml(pl.strain)} · Origin: ${escHtml(pl.origin_city_name)} (Yr ${pl.start_year}) · ${pl.total_deaths} fallen · Spread to ${(pl.infected_city_names||[]).join(', ')}</div>
+                ${pl.cured ? `<div class="ld-meta" style="color:#86efac; margin-top:4px;"><strong>Cure:</strong> <span class="ld-link" onclick="openPersonBio(${pl.cured_by_id})">${escHtml(pl.cured_by_name)}</span> synthesized ${escHtml(pl.remedy_used)}.</div>` : ''}
+                ${(pl.notables_lost && pl.notables_lost.length) ? `<div class="ld-meta" style="color:#fca5a5;"><strong>Notables Lost:</strong> ${escHtml(pl.notables_lost.join(', '))}</div>` : ''}
+              </div>`).join('') : '<div class="ld-meta">No epidemics recorded in the annals yet.</div>';
+          } else if (legendsSubFilter === 'festivals') {
+            const list = data.festivals || [];
+            ldBody.innerHTML = list.length ? list.slice().reverse().map(fe => `
+              <div class="ld-card">
+                <div class="ld-title">${escHtml(fe.name)} <span class="ld-badge heartwarming">${escHtml(fe.kind)}</span></div>
+                <div class="ld-meta">Year ${fe.year} · ${escHtml(fe.host_city_name)} (${escHtml(fe.culture_name)}) · Honoree: <span class="ld-link" onclick="openPersonBio(${fe.champion_id})">${escHtml(fe.champion_name)}</span></div>
+                <div class="ld-prose">${escHtml(fe.highlight)}</div>
+                <div class="ld-meta"><strong>Menu:</strong> ${escHtml(fe.featured_dish)} &amp; ${escHtml(fe.featured_drink)}</div>
+              </div>`).join('') : '<div class="ld-meta">No grand festivals hosted yet.</div>';
+          } else {
+            const list = data.ruins || [];
+            ldBody.innerHTML = list.length ? list.map(ru => `
+              <div class="ld-card">
+                <div class="ld-card-head">
+                  <div>
+                    <div class="ld-title">${escHtml(ru.name)} <span class="ld-badge ${ru.explored?'triumphant':'epic'}">${ru.explored ? 'Explored Yr ' + ru.explored_year : 'Unexplored'}</span><span class="ld-badge">${escHtml(ru.age_kind)}</span></div>
+                    <div class="ld-meta">${escHtml(ru.arch_style)}</div>
+                  </div>
+                  <button class="ld-fly" onclick="flyToLocation(${ru.lat}, ${ru.lon}, '${escHtml(ru.name)}')">Locate</button>
+                </div>
+                <div class="ld-prose">${escHtml(ru.lore)}</div>
+                ${ru.discovery_summary ? `<div class="ld-meta" style="color:#86efac;"><strong>Discovery:</strong> ${escHtml(ru.discovery_summary)}</div>` : ''}
+              </div>`).join('') : '<div class="ld-meta">No ruins charted yet.</div>';
+          }
         } else if (legendsTab === 'cultures') {
           renderSubFilters([]);
           const list = await fetch('api/cultures').then(r => r.json());
@@ -817,7 +1062,7 @@
                   ${p.education ? `<span class="ld-badge">${escHtml(p.education)}</span>` : ''}
                   ${p.court_role ? `<span class="ld-badge">${escHtml(p.court_role)} · ${escHtml(p.court_entity||'')}</span>` : ''}
                   ${p.arcane_school ? `<span class="ld-badge">${escHtml(p.arcane_school)}</span>` : ''}
-                  <div class="ld-title" style="margin-top:3px;">${escHtml(p.title ? p.title + ' ' : '')}${escHtml(p.full_name)} ${p.alive ? '' : '†'}</div>
+                  <div class="ld-title" style="margin-top:3px;"><span class="ld-link" onclick="openPersonBio(${p.id})">${escHtml(p.title ? p.title + ' ' : '')}${escHtml(p.full_name)}</span> ${p.alive ? '' : '†'}</div>
                   <div class="ld-meta">${escHtml(p.culture_name || '')} · Age ${p.age} · Karma ${(p.karma||0).toFixed(2)} · Renown ${(p.popularity||0).toFixed(2)} · Stress ${Math.round(p.stress||0)}</div>
                 </div>
               </div>
@@ -933,6 +1178,7 @@
 
     initUI();
     reloadGeoJSON();
+    reloadLandmarks();
 
     // Measure tool integration
     const measureOptions = {

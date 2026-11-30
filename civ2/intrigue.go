@@ -370,8 +370,17 @@ func (m *Civ) tickSecretsAndHooks() {
 
 	// Spymasters & Deceptive rivals hunt for unexposed Secrets -> Blackmail Hooks!
 	if m.Rand.Float64() < 0.16 && len(m.Secrets) > 0 {
+		hookCountForSecret := func(secretID int) int {
+			c := 0
+			for _, h := range m.Hooks {
+				if h.SecretID == secretID {
+					c++
+				}
+			}
+			return c
+		}
 		for _, sec := range m.Secrets {
-			if sec.Exposed {
+			if sec.Exposed || hookCountForSecret(sec.ID) >= 2 {
 				continue
 			}
 			subj := m.findPersonByID(sec.SubjectID)
