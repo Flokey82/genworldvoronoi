@@ -1,6 +1,8 @@
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
 github.com/Flokey82/genbiome v0.0.0-20230108163956-ff07e44fb5f1 h1:MBbj5vwkmE0MNF5leIExG1WrEbLTvI+0wD468XSzPY0=
 github.com/Flokey82/genbiome v0.0.0-20230108163956-ff07e44fb5f1/go.mod h1:pXDvG6wccaLfWGZkZYzzX0JsNaLtJjo+p5nQaD7G4DE=
+github.com/Flokey82/genetics v0.0.0-20240727100830-ac9a7a9d35ed h1:Xyq2nJclHAmJG6wDlK6JAyIK+oZ2WHvxmsy5vlP/jG4=
+github.com/Flokey82/genetics v0.0.0-20240727100830-ac9a7a9d35ed/go.mod h1:ocUXLsfNqdhUex+HiplBYcxHjRy+55UK5McgLsBYDEQ=
 github.com/Flokey82/genideas v0.0.0-20240211100250-248a867db294 h1:1tUxOFz5ORHxDiNYbxxN9bku5nY7qaNRWbkWQl+V67g=
 github.com/Flokey82/genideas v0.0.0-20240211100250-248a867db294/go.mod h1:COpU91F2D2X2KLZDJ5w0s3PmwTfWpc5RZ4nQSqMOXII=
 github.com/Flokey82/geoquad v0.0.0-20230507085126-57ef4accfd03 h1:sl/qcj52rI63gQ2FrnkOTUCPQZPAf/nGz1BLlmJ5iJw=

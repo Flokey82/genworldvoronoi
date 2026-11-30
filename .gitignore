@@ -1,6 +1,24 @@
-
+# macOS
 .DS_Store
-cmd/test copy.png
-cmd/server/main
+
+# IDE
+*.code-workspace
+
+# Build binaries & temp runners
 cmd/runner
-cmd/cpu.prof
+cmd/server/main
+tmp_runner*
+
+# Profiles
+*.prof
+*.pprof
+
+# Generated export outputs
+test.obj
+test.png
+test.svg
+test.webp
+cmd/test*.obj
+cmd/test*.png
+cmd/test*.svg
+cmd/test*.webp

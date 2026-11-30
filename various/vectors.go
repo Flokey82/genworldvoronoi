@@ -25,18 +25,34 @@ func Len2(a [2]float64) float64 {
 	return math.Sqrt(a[0]*a[0] + a[1]*a[1])
 }
 
-// Normalize2 returns the normalized vector of the given vector.
+// Normalize2 returns the unit-length vector in the direction of a, or {0, 0}
+// if a has zero length.
 func Normalize2(a [2]float64) [2]float64 {
-	l := 1.0 / Len2(a)
+	mag := Len2(a)
+	if mag == 0 {
+		return [2]float64{}
+	}
+	inv := 1.0 / mag
 	return [2]float64{
-		a[0] * l,
-		a[1] * l,
+		a[0] * inv,
+		a[1] * inv,
 	}
 }
 
-// Angle2 returns the angle between two vectors.
+// Angle2 returns the angle in radians between two vectors, or 0 if either
+// vector has zero length.
 func Angle2(a, b [2]float64) float64 {
-	return math.Acos(Dot2(a, b) / (Len2(a) * Len2(b)))
+	denom := Len2(a) * Len2(b)
+	if denom == 0 {
+		return 0
+	}
+	cos := Dot2(a, b) / denom
+	if cos > 1 {
+		cos = 1
+	} else if cos < -1 {
+		cos = -1
+	}
+	return math.Acos(cos)
 }
 
 // Add2 returns the sum of two vectors.
@@ -63,13 +79,10 @@ func SetMagnitude2(v [2]float64, mag float64) [2]float64 {
 	return [2]float64{v[0] * mag / oldMag, v[1] * mag / oldMag}
 }
 
-// Normal2 returns the normalized vector of the given vector.
+// Normal2 returns the unit-length vector in the direction of v, or {0, 0}
+// if v has zero length.
 func Normal2(v [2]float64) [2]float64 {
-	l := 1.0 / Len2(v)
-	return [2]float64{
-		v[0] * l,
-		v[1] * l,
-	}
+	return Normalize2(v)
 }
 
 // Rotate2 returns the rotated vector of the given vector.

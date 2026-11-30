@@ -23,60 +23,76 @@ func RoundToDecimals(v, d float64) float64 {
 	return math.Round(v*m) / m
 }
 
-// MergeIndexSegments matches up the ends of the segments (region pairs) and returns
-// a slice containing all continuous, connected segments as sequence of connected regions.
+// MergeIndexSegments matches up the ends of undirected segments (region pairs)
+// in O(E) time and returns continuous chains of connected regions, stopping
+// chains at junctions (degree != 2).
 func MergeIndexSegments(segs [][2]int) [][]int {
-	adj := make(map[int][]int)
-	for i := 0; i < len(segs); i++ {
-		seg := segs[i]
-		adj[seg[0]] = append(adj[seg[0]], seg[1])
-		adj[seg[1]] = append(adj[seg[1]], seg[0])
+	if len(segs) == 0 {
+		return nil
 	}
+	type edgeRef struct {
+		to  int
+		idx int
+	}
+	adj := make(map[int][]edgeRef, len(segs))
+	for i, seg := range segs {
+		adj[seg[0]] = append(adj[seg[0]], edgeRef{to: seg[1], idx: i})
+		adj[seg[1]] = append(adj[seg[1]], edgeRef{to: seg[0], idx: i})
+	}
+	used := make([]bool, len(segs))
 	var paths [][]int
-	var path []int
-	for len(segs) > 0 {
-		if path == nil {
-			seg := segs[0]
-			segs = segs[1:]
-			path = []int{seg[0], seg[1]}
+
+	nextUnused := func(node int) (int, int, bool) {
+		if len(adj[node]) != 2 {
+			return 0, 0, false
 		}
-		var changed bool
-		for i := 0; i < len(segs); i++ {
-			seg := segs[i]
-			if len(adj[path[0]]) == 2 && (seg[0] == path[0] || seg[1] == path[0]) {
-				if seg[0] == path[0] {
-					path = unshiftIndexPath(path, seg[1])
-				} else {
-					path = unshiftIndexPath(path, seg[0])
-				}
-				segs = append(segs[:i], segs[i+1:]...)
-				changed = true
-				break
-			}
-			if len(adj[path[len(path)-1]]) == 2 && (seg[0] == path[len(path)-1] || seg[1] == path[len(path)-1]) {
-				if seg[0] == path[len(path)-1] {
-					path = append(path, seg[1])
-				} else {
-					path = append(path, seg[0])
-				}
-				segs = append(segs[:i], segs[i+1:]...)
-				changed = true
-				break
+		for _, e := range adj[node] {
+			if !used[e.idx] {
+				return e.to, e.idx, true
 			}
 		}
-		if !changed {
-			paths = append(paths, path)
-			path = nil
+		return 0, 0, false
+	}
+
+	for i, seg := range segs {
+		if used[i] {
+			continue
 		}
+		used[i] = true
+
+		// Extend backward from seg[0].
+		var prefix []int
+		cur := seg[0]
+		for {
+			next, eIdx, ok := nextUnused(cur)
+			if !ok {
+				break
+			}
+			used[eIdx] = true
+			prefix = append(prefix, next)
+			cur = next
+		}
+
+		// Build path: reversed(prefix) + [seg[0], seg[1]] + forward extension.
+		path := make([]int, 0, len(prefix)+2)
+		for j := len(prefix) - 1; j >= 0; j-- {
+			path = append(path, prefix[j])
+		}
+		path = append(path, seg[0], seg[1])
+
+		cur = seg[1]
+		for {
+			next, eIdx, ok := nextUnused(cur)
+			if !ok {
+				break
+			}
+			used[eIdx] = true
+			path = append(path, next)
+			cur = next
+		}
+		paths = append(paths, path)
 	}
 	return paths
-}
-
-func unshiftIndexPath(path []int, p int) []int {
-	res := make([]int, len(path)+1)
-	res[0] = p
-	copy(res[1:], path)
-	return res
 }
 
 // MergeDirectedSegments takes a slice of directed edges (from -> to) and returns

@@ -136,86 +136,91 @@ func ReadMapIntBool(r io.Reader) (map[int]bool, error) {
 	return m, nil
 }
 
+// WriteFloatSlice serializes a float64 slice with a leading int64 length.
 func WriteFloatSlice(w io.Writer, s []float64) error {
 	if err := binary.Write(w, byteorder, int64(len(s))); err != nil {
 		return err
 	}
-	for _, v := range s {
-		if err := binary.Write(w, byteorder, v); err != nil {
-			return err
-		}
+	if len(s) == 0 {
+		return nil
 	}
-	return nil
+	return binary.Write(w, byteorder, s)
 }
 
+// ReadFloatSlice deserializes a float64 slice written by WriteFloatSlice.
 func ReadFloatSlice(r io.Reader) ([]float64, error) {
 	var num int64
 	if err := binary.Read(r, byteorder, &num); err != nil {
 		return nil, err
 	}
 	s := make([]float64, num)
-	for i := 0; i < int(num); i++ {
-		if err := binary.Read(r, byteorder, &s[i]); err != nil {
-			return nil, err
-		}
+	if num == 0 {
+		return s, nil
+	}
+	if err := binary.Read(r, byteorder, s); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
 
+// Write2FloatSlice serializes a [][2]float64 slice with a leading int64 length.
 func Write2FloatSlice(w io.Writer, s [][2]float64) error {
 	if err := binary.Write(w, byteorder, int64(len(s))); err != nil {
 		return err
 	}
-	for _, v := range s {
-		if err := binary.Write(w, byteorder, v[0]); err != nil {
-			return err
-		}
-		if err := binary.Write(w, byteorder, v[1]); err != nil {
-			return err
-		}
+	if len(s) == 0 {
+		return nil
 	}
-	return nil
+	return binary.Write(w, byteorder, s)
 }
 
+// Read2FloatSlice deserializes a [][2]float64 slice written by Write2FloatSlice.
 func Read2FloatSlice(r io.Reader) ([][2]float64, error) {
 	var num int64
 	if err := binary.Read(r, byteorder, &num); err != nil {
 		return nil, err
 	}
 	s := make([][2]float64, num)
-	for i := 0; i < int(num); i++ {
-		if err := binary.Read(r, byteorder, &s[i][0]); err != nil {
-			return nil, err
-		}
-		if err := binary.Read(r, byteorder, &s[i][1]); err != nil {
-			return nil, err
-		}
+	if num == 0 {
+		return s, nil
+	}
+	if err := binary.Read(r, byteorder, s); err != nil {
+		return nil, err
 	}
 	return s, nil
 }
 
+// WriteIntSlice serializes an int slice as int64 values with a leading int64 length.
 func WriteIntSlice(w io.Writer, s []int) error {
 	if err := binary.Write(w, byteorder, int64(len(s))); err != nil {
 		return err
 	}
-	for _, v := range s {
-		if err := binary.Write(w, byteorder, int64(v)); err != nil {
-			return err
-		}
+	if len(s) == 0 {
+		return nil
 	}
-	return nil
+	buf := make([]int64, len(s))
+	for i, v := range s {
+		buf[i] = int64(v)
+	}
+	return binary.Write(w, byteorder, buf)
 }
 
+// ReadIntSlice deserializes an int slice written by WriteIntSlice.
 func ReadIntSlice(r io.Reader) ([]int, error) {
 	var num int64
 	if err := binary.Read(r, byteorder, &num); err != nil {
 		return nil, err
 	}
 	s := make([]int, num)
-	for i := 0; i < int(num); i++ {
-		if err := binary.Read(r, byteorder, &s[i]); err != nil {
-			return nil, err
-		}
+	if num == 0 {
+		return s, nil
+	}
+	buf := make([]int64, num)
+	if err := binary.Read(r, byteorder, buf); err != nil {
+		return nil, err
+	}
+	for i, v := range buf {
+		s[i] = int(v)
 	}
 	return s, nil
 }
