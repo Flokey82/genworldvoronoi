@@ -1,0 +1,21 @@
+plagues:
+  - id: core.crimson_fever
+    strain: Crimson Fever
+    name: The Crimson Fever
+  - id: core.salt_lung
+    strain: Salt-Lung
+    name: The Harbor Salt-Lung
+    coastal: true
+  - id: core.glass_ague
+    strain: Glass-Ague
+    name: The Silver-Veil Ague
+  - id: core.ashen_pox
+    strain: Ashen Pox
+    name: The Ashen Pox
+  - id: core.weeping_chill
+    strain: Weeping Chill
+    name: The Winter Weeping-Chill
+  - id: core.velvet_blight
+    strain: Fungal Spore-Blight
+    name: The Velvet Spore-Cough
+    fungal: true

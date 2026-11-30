@@ -1,0 +1,182 @@
+# Core Declarative Storylets (CK3 / Dwarf-Fortress Style)
+# Each storylet binds live world roles, rolls trait-weighted outcomes, mutates state,
+# and can schedule delayed multi-year follow-up events!
+
+events:
+  - id: core.midnight_apothecary
+    title: The Midnight Apothecary
+    weight: 12
+    cooldown_years: 18
+    drama_weight: 8.1
+    tags: [intrigue, court, poison]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 20
+          traits_any: [Ambitious, Deceptive, Cruel, Vengeful]
+      target:
+        kind: person
+        from: actor.rival
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: bought_in_secret
+        weight: 60
+        event_type: intrigue
+        tone: tragic
+        tags: [intrigue, secret, poison]
+        modifiers:
+          - { if: "actor.education:Intrigue", mult: 2.0 }
+          - { if: "actor.trait:Deceptive", mult: 1.5 }
+        effects:
+          - { op: record_secret, subject: actor, kind: PoisonPlot, summary: "{actor.name} purchased {bio.local_poison} at midnight in {city.name} to use against {target.name}" }
+          - { op: add_stress, who: actor, delta: 12, reason: "concealing a hidden vial of poison" }
+          - { op: schedule_followup, event: core.poisoned_chalice_reckoning, delay_min: 1, delay_max: 4 }
+        text:
+          - "Beneath #weather_omen#, {actor.name} slipped down the shuttered lanes of {city.name} and traded silver for {bio.local_poison|a} meant for {target.name}."
+          - "In the back room of a quiet herbalist in {city.name}, {actor.name} bought three drops of {bio.local_poison} — whispering only {target.name}'s name."
+      - id: caught_by_watch
+        weight: 40
+        event_type: scandal
+        tone: epic
+        tags: [intrigue, scandal, rumor]
+        modifiers:
+          - { if: "city.has_role:Spymaster", mult: 2.2 }
+        effects:
+          - { op: add_opinion, from: target, to: actor, delta: -0.65 }
+          - { op: plant_rumor, target: actor, is_true: true, text: "{actor.name} was caught bargaining for {bio.local_poison} in {city.name}" }
+          - { op: add_stress, who: actor, delta: 18, reason: "being exposed at the apothecary" }
+        text:
+          - "Watchmen alerted by {city.name}'s spymaster caught {actor.name} haggling for {bio.local_poison}, setting tongues wagging across every tavern."
+
+  - id: core.poisoned_chalice_reckoning
+    title: The Reckoning of the Chalice
+    followup_only: true
+    drama_weight: 8.8
+    tags: [intrigue, poison, feast]
+    outcomes:
+      - id: cup_spilled_in_time
+        weight: 55
+        event_type: intrigue
+        tone: triumphant
+        tags: [intrigue, triumph, foiled]
+        modifiers:
+          - { if: "target.trait:Paranoid", mult: 2.0 }
+          - { if: "city.has_role:Physician", mult: 1.6 }
+        effects:
+          - { op: add_opinion, from: target, to: actor, delta: -0.9 }
+          - { op: add_popularity, who: target, delta: 0.18 }
+          - { op: add_epithet, who: actor, epithet: "the Bitter-Hand" }
+        text:
+          - "At a crowded supper over {culture.dish} in {city.name}, {target.name} caught the faint tang of {bio.local_poison} in their {culture.drink} and hurled the goblet at {actor.name}'s feet!"
+      - id: deadly_toast
+        weight: 45
+        event_type: murder
+        tone: tragic
+        tags: [intrigue, poison, death, tragic]
+        effects:
+          - { op: kill_person, who: target, cause: "poisoned with {bio.local_poison} by {actor.name}" }
+          - { op: add_karma, who: actor, delta: -0.25 }
+          - { op: add_epithet, who: actor, epithet: "the Night-Pourer" }
+        text:
+          - "The long-plotted vial found its mark: during a toast of {culture.drink} in {city.name}, {target.name} collapsed from {bio.local_poison} slipped by {actor.name}!"
+
+  - id: core.wandering_minstrel
+    title: The Wandering Minstrel's Song
+    weight: 14
+    cooldown_years: 12
+    drama_weight: 7.4
+    tags: [culture, ballad, heartwarming]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: hearth_lifted
+        weight: 70
+        event_type: culture
+        tone: heartwarming
+        tags: [culture, heartwarming, festival]
+        effects:
+          - { op: add_stress, who: actor, delta: -22, reason: "a joyful evening of music" }
+          - { op: add_popularity, who: actor, delta: 0.14 }
+        text:
+          - "A ragged harpist arrived in {city.name} during #weather_omen# and sang until dawn over bowls of {culture.dish}; {actor.name} rewarded them with silver, lifting the whole court's spirits."
+          - "Guests in {city.name} wept and laughed as a traveling singer wove old ballads over {culture.drink}, easing the heavy burdens carried by {actor.name}."
+      - id: satirical_ballad
+        weight: 30
+        event_type: rumor
+        tone: epic
+        tags: [rumor, intrigue, culture]
+        effects:
+          - { op: add_stress, who: actor, delta: 15, reason: "being lampooned in tavern songs" }
+          - { op: plant_rumor, target: actor, is_true: false, text: "A wicked tavern song in {city.name} mocked {actor.name}'s vanity" }
+        text:
+          - "A sharp-tongued balladeer in {city.name} set the taverns roaring with a cheeky verse mocking {actor.name} — and vanished before the city guard reached the gate."
+
+  - id: core.hearth_charity
+    title: The Winter Granary Oath
+    weight: 11
+    cooldown_years: 16
+    drama_weight: 7.8
+    tags: [culture, heartwarming, compassion]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 20
+          traits_any: [Kind, Generous, Just, Humble]
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: open_storehouses
+        weight: 100
+        event_type: philanthropy
+        tone: heartwarming
+        tags: [heartwarming, compassion, triumph]
+        effects:
+          - { op: grant_gold, who: actor, delta: -40 }
+          - { op: add_popularity, who: actor, delta: 0.26 }
+          - { op: add_karma, who: actor, delta: 0.18 }
+          - { op: add_stress, who: actor, delta: -15, reason: "feeding hungry neighbors" }
+          - { op: add_epithet, who: actor, epithet: "the Open-Handed" }
+        text:
+          - "When #weather_omen# pinched the markets of {city.name}, {actor.name} threw open their private storehouses of {culture.dish} and timber, earning blessings from every lane."
+          - "Refusing to feast while neighbors shivered in {city.name}, {actor.name} distributed warm cloaks of {culture.attire} and full platters of {culture.dish} at the city square."
+
+  - id: core.heirloom_discovery
+    title: The Sealed Cellar Find
+    weight: 9
+    cooldown_years: 22
+    drama_weight: 8.2
+    tags: [artifact, culture, triumph]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: masterwork_found
+        weight: 100
+        event_type: artifact
+        tone: triumphant
+        tags: [artifact, triumph, culture]
+        effects:
+          - { op: spawn_artifact, owner: actor, name: "The Vault-Seal of {city.name}", material: "#relic_material#", engraving: "Recovered beneath the foundations of {city.name} by {actor.name}" }
+          - { op: add_popularity, who: actor, delta: 0.2 }
+        text:
+          - "Masons repairing old cellars beneath {city.name} uncovered a sealed bronze chest; {actor.name} lifted out The Vault-Seal of {city.name}, forged of #relic_material#."

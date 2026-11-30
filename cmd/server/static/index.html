@@ -255,6 +255,7 @@
         <button class="ld-tab" data-tab="intrigue">Intrigue &amp; Courts</button>
         <button class="ld-tab" data-tab="wars">Wars &amp; Relics</button>
         <button class="ld-tab" data-tab="ages">Ages &amp; Magic</button>
+        <button class="ld-tab" data-tab="packs">Packs</button>
       </div>
       <div class="ld-subfilters" id="ld-subfilters"></div>
       <div class="ld-body" id="ld-body">
@@ -1170,10 +1171,70 @@
             <div class="ld-section-lbl">Merchant Trade Leagues</div>${leaguesHtml || '<div class="ld-meta">No trade leagues chartered yet.</div>'}
             <div class="ld-section-lbl">Arcane Orders</div>${ordersHtml || '<div class="ld-meta">No arcane orders founded.</div>'}
             <div class="ld-section-lbl">Mythic Calamities</div>${beastsHtml || '<div class="ld-meta">No mythic beasts awakened.</div>'}`;
+        } else if (legendsTab === 'packs') {
+          renderSubFilters([]);
+          const data = await fetch('api/packs').then(r => r.json());
+          const packs = data.packs || [];
+          const issues = data.lint_issues || [];
+          const keys = data.phrase_keys || [];
+          const recent = (data.recent_storylets || []).slice().reverse();
+          const packsHtml = packs.map(pk => `
+            <div class="ld-card">
+              <div class="ld-card-head">
+                <div>
+                  <div class="ld-title">${escHtml(pk.name)} <span class="ld-badge">${escHtml(pk.id)} v${escHtml(pk.version||'1.0')}</span>${pk.embedded ? '<span class="ld-badge epic">Built-In</span>' : '<span class="ld-badge triumphant">Drop-In</span>'}</div>
+                  <div class="ld-meta">${escHtml(pk.description || '')}</div>
+                  <div class="ld-meta" style="margin-top:4px;">Phrases: ${pk.phrase_keys} · Storylets: ${pk.storylet_count} · Ruins: ${pk.ruin_count} · Plagues: ${pk.plague_count} · Ballads: ${pk.ballad_count}${pk.magic_min ? ' · Magic ≥ ' + escHtml(pk.magic_min) : ''}</div>
+                  ${(pk.error_count > 0 || pk.warning_count > 0) ? `<div class="ld-meta" style="color:#fca5a5;">Lint: ${pk.error_count} errors, ${pk.warning_count} warnings</div>` : ''}
+                </div>
+                <button class="ld-fly" onclick="toggleContentPack('${escHtml(pk.id)}', ${!pk.enabled})">${pk.enabled ? 'Enabled ✓' : 'Disabled'}</button>
+              </div>
+            </div>`).join('');
+          const keyOpts = keys.map(k => `<option value="${escHtml(k)}">${escHtml(k)}</option>`).join('');
+          const lintHtml = issues.length ? `<div class="ld-section-lbl">Pack Linter Issues (${issues.length})</div>` + issues.map(li => `
+            <div class="ld-card" style="padding:8px 10px;"><span class="ld-badge ${li.severity==='error'?'tragic':'epic'}">${escHtml(li.severity)}</span> <strong>${escHtml(li.pack_id)}</strong> (${escHtml(li.file)}): ${escHtml(li.message)}</div>`).join('') : '';
+          const recentHtml = recent.length ? recent.slice(0, 12).map(ev => `
+            <div class="ld-card">
+              <div class="ld-title">${escHtml(ev.title)} <span class="ld-badge">${escHtml(ev.pack_id)}</span><span class="ld-badge epic">Yr ${ev.year}</span></div>
+              <div class="ld-prose">${escHtml(ev.message)}</div>
+            </div>`).join('') : '<div class="ld-meta">No pack storylets have fired yet — tick history to watch them unfold!</div>';
+          ldBody.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div class="ld-section-lbl" style="margin:0;">Installed Content &amp; Event Packs (${packs.length})</div>
+              <button class="ld-fly" onclick="reloadContentPacks()">↻ Reload Packs from Disk</button>
+            </div>
+            ${packsHtml}
+            ${lintHtml}
+            <div class="ld-section-lbl">Live Phrase &amp; Grammar Tester</div>
+            <div class="ld-card">
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select id="pack-phrase-select" class="styled-select" style="flex:1; font-size:0.78rem; padding:4px 8px;">${keyOpts}</select>
+                <button class="ld-fly" onclick="previewPackPhrase()">Roll 3</button>
+              </div>
+              <div id="pack-phrase-out" class="ld-meta" style="margin-top:8px; color:#cbd5e1;">Pick a phrase key and click Roll 3 to preview live grammar expansions.</div>
+            </div>
+            <div class="ld-section-lbl">Recent Pack Storylets (${recent.length})</div>
+            ${recentHtml}`;
         }
       } catch (err) {
         ldBody.innerHTML = `<div class="ld-card">Error loading legends: ${escHtml(err.message)}</div>`;
       }
+    }
+
+    async function toggleContentPack(id, enabled) {
+      await fetch(`api/packs/toggle?id=${encodeURIComponent(id)}&enabled=${enabled}`);
+      loadLegendsTab();
+    }
+    async function reloadContentPacks() {
+      await fetch('api/packs/reload');
+      loadLegendsTab();
+    }
+    async function previewPackPhrase() {
+      const sel = document.getElementById('pack-phrase-select');
+      const out = document.getElementById('pack-phrase-out');
+      if (!sel || !out) return;
+      const data = await fetch(`api/packs/preview?key=${encodeURIComponent(sel.value)}`).then(r => r.json());
+      out.innerHTML = (data.samples || []).map(s => `<div style="margin-top:4px;">• ${escHtml(s)}</div>`).join('') || 'No matching entries.';
     }
 
     initUI();

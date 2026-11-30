@@ -1,0 +1,100 @@
+ballads:
+  - id: core.ballad_mythic_1
+    tag: mythic
+    title: The Lay of the Fallen Terror
+    tone: triumphant
+    verses:
+      - "Pour high the {drink} and silence the hall,"
+      - "Remember the year that the shadow did fall;"
+      - "Where banners in {attire} stood firm on the stone,"
+      - "And steel broke the monster near {place} alone."
+  - id: core.ballad_mythic_2
+    tag: mythic
+    title: Song of the Broken Fang
+    tone: triumphant
+    verses:
+      - "When {place} shook cold beneath claw and dark wing,"
+      - "No merchant dared travel, no harper dared sing;"
+      - "Till courage struck bright through the smoke and the flame,"
+      - "And {culture.name} lifted a champion's name."
+  - id: core.ballad_romance_1
+    tag: romance
+    title: Two Lanterns Across the Border
+    tone: heartwarming
+    verses:
+      - "Though elders spoke bitter and borders ran red,"
+      - "Two hearts met in secret where quiet roads led;"
+      - "In {attire} they whispered beneath the night rain,"
+      - "A vow no cold council could sever in twain."
+  - id: core.ballad_plague_cure_1
+    tag: plague_cure
+    title: The Ballad of the White Herb
+    tone: triumphant
+    verses:
+      - "The pale bell was tolling from harbor to lane,"
+      - "And merchants fled weeping through fever and pain;"
+      - "Then out of the wilds came a healer of {culture.name},"
+      - "Who crushed the dark fever and kindled the hearth."
+  - id: core.ballad_plague_1
+    tag: plague
+    title: Lament of the Silent Quay
+    tone: tragic
+    verses:
+      - "No sail left the jetty, no cart crossed the gate,"
+      - "Where {place} stood empty and bowed to its fate;"
+      - "We lift up our {drink} to the names we still keep,"
+      - "And sing for the neighbors laid early to sleep."
+  - id: core.ballad_intrigue_1
+    tag: intrigue
+    title: The Cup of Bitter Silver
+    tone: tragic
+    verses:
+      - "Beware the sweet chalice when rivals smile bright,"
+      - "And footsteps grow quiet in halls of the night;"
+      - "For oaths sworn in {culture.name} turned ash in the dawn,"
+      - "And blood marked the floor when the guests had all gone."
+  - id: core.ballad_intrigue_2
+    tag: intrigue
+    title: Whispers Behind the Tapestry
+    tone: tragic
+    verses:
+      - "A smile in the courtyard, a ledger of lies,"
+      - "And spies counting gold beneath lantern-lit skies;"
+      - "Though {attire} shone proud in the council's high room,"
+      - "A whispered betrayal sealed {place} to gloom."
+  - id: core.ballad_wonder_1
+    tag: wonder
+    title: Hymn of the Rising Spire
+    tone: triumphant
+    verses:
+      - "Stone upon timber and chisel on gold,"
+      - "The builders of {culture.name} grew fearless and bold;"
+      - "Now travelers gazing from valley and bay,"
+      - "Raise {drink} and marvel at what cannot decay."
+  - id: core.ballad_prophecy_1
+    tag: prophecy
+    title: The Seer's Turning Wheel
+    tone: epic
+    verses:
+      - "They laughed when the oracle spoke in the gale,"
+      - "And called every omen a wanderer's tale;"
+      - "Yet time kept its ledger in iron and flame,"
+      - "And {culture.name} remembers the word as it came."
+  - id: core.ballad_feud_1
+    tag: feud
+    title: Ash Between Two Shields
+    tone: tragic
+    verses:
+      - "Two banners once neighborly tore at the seam,"
+      - "And children inherited bitterness' dream;"
+      - "Now {attire} hangs heavy in rafters of pine,"
+      - "While mothers pray peace will outlast the bloodline."
+  - id: core.ballad_default_1
+    tag: default
+    title: Chronicle Song of {culture.name}
+    tone: epic
+    verses:
+      - "Gather round warm by the ember-lit beam,"
+      - "With {drink} poured while the rafters still gleam;"
+      - "For Year {year} shook the roads near {place},"
+      - "And carved a new legend in memory's stone."

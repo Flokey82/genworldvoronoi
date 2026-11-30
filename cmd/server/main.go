@@ -98,6 +98,7 @@ var (
 	migrationFatalityChance                       float64 = 0.02
 	seedEntities                                  bool    = true
 	magicMode                                     string  = "subtle"
+	packDirsFlag                                  string  = "../../packs,packs"
 )
 
 func init() {
@@ -126,6 +127,7 @@ func init() {
 	flag.Float64Var(&migrationFatalityChance, "migration_fatality_chance", migrationFatalityChance, "migration fatality chance")
 	flag.BoolVar(&seedEntities, "seed_entities", seedEntities, "seed entities")
 	flag.StringVar(&magicMode, "magic", magicMode, "magic intensity: none, subtle, mythic")
+	flag.StringVar(&packDirsFlag, "packs", packDirsFlag, "comma-separated directories for drop-in content packs")
 }
 
 func main() {
@@ -164,6 +166,9 @@ func main() {
 		cfg.CivConfig.MagicLevel = civ2.MagicMythic
 	default:
 		cfg.CivConfig.MagicLevel = civ2.MagicSubtle
+	}
+	if packDirsFlag != "" {
+		cfg.CivConfig.PackDirs = strings.Split(packDirsFlag, ",")
 	}
 
 	// Initialize the planet.
@@ -205,6 +210,10 @@ func main() {
 	router.HandleFunc("/api/world_events", apiWorldEventsHandler)
 	router.HandleFunc("/api/chronicle.md", apiChronicleMarkdownHandler)
 	router.HandleFunc("/api/chronicle.json", apiChronicleJSONDownloadHandler)
+	router.HandleFunc("/api/packs", apiPacksHandler)
+	router.HandleFunc("/api/packs/toggle", apiPacksToggleHandler)
+	router.HandleFunc("/api/packs/reload", apiPacksReloadHandler)
+	router.HandleFunc("/api/packs/preview", apiPacksPreviewHandler)
 	if useGlobe {
 		router.PathPrefix("/").Handler(http.FileServer(http.Dir("static_cesium")))
 	} else {
@@ -964,4 +973,106 @@ func apiChronicleJSONDownloadHandler(res http.ResponseWriter, req *http.Request)
 	res.Header().Set("Content-Type", "application/json; charset=utf-8")
 	res.Header().Set("Content-Disposition", `attachment; filename="world_chronicle.json"`)
 	_, _ = res.Write(data)
+}
+
+func apiPacksHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	var summaries any = []any{}
+	var issues any = []any{}
+	var phraseKeys []string
+	var recent []civ2.FiredStoryletRecord
+	if worldmap.Civ.Packs != nil {
+		summaries = worldmap.Civ.Packs.Summaries()
+		issues = worldmap.Civ.Packs.LintIssues()
+		if b := worldmap.Civ.Packs.Bundle(); b != nil && b.Phrases != nil {
+			phraseKeys = b.Phrases.Keys()
+		}
+	}
+	if worldmap.Civ.Storylets != nil {
+		recent = append([]civ2.FiredStoryletRecord(nil), worldmap.Civ.Storylets.RecentFired...)
+	}
+	worldMu.RUnlock()
+	writeJSON(res, map[string]any{
+		"packs":            summaries,
+		"lint_issues":      issues,
+		"phrase_keys":      phraseKeys,
+		"recent_storylets": recent,
+	})
+}
+
+func apiPacksToggleHandler(res http.ResponseWriter, req *http.Request) {
+	id := req.URL.Query().Get("id")
+	enabled := req.URL.Query().Get("enabled") == "true"
+	if id == "" {
+		http.Error(res, "missing pack id", http.StatusBadRequest)
+		return
+	}
+	worldMu.Lock()
+	ok := false
+	if worldmap.Civ.Packs != nil {
+		ok = worldmap.Civ.Packs.SetPackEnabled(id, enabled)
+	}
+	worldMu.Unlock()
+	if !ok {
+		http.Error(res, "pack not found", http.StatusNotFound)
+		return
+	}
+	apiPacksHandler(res, req)
+}
+
+func apiPacksReloadHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.Lock()
+	var reloadErr error
+	if worldmap.Civ.Packs != nil {
+		reloadErr = worldmap.Civ.Packs.Reload()
+	}
+	worldMu.Unlock()
+	if reloadErr != nil {
+		http.Error(res, "pack reload failed: "+reloadErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	apiPacksHandler(res, req)
+}
+
+func apiPacksPreviewHandler(res http.ResponseWriter, req *http.Request) {
+	key := req.URL.Query().Get("key")
+	if key == "" {
+		key = "chronicle.ending.tragic"
+	}
+	worldMu.RLock()
+	var samples []string
+	if b := worldmap.Civ.PackBundle(); b != nil && b.Phrases != nil {
+		sampleVars := map[string]string{
+			"year":               fmt.Sprintf("%d", worldmap.Geo.Calendar.GetYear()),
+			"weather.atmosphere": "wind-swept",
+			"culture.name":       "Vaelor",
+			"culture.arch":       "steep-gabled cedar halls",
+			"culture.attire":     "indigo-dyed highland wool",
+			"culture.dish":       "Spiced Elk Stew",
+			"culture.drink":      "Wild Berry Mead",
+			"city.name":          "Oakhaven",
+			"place":              "Oakhaven",
+			"totem":              "Glacier Elk",
+			"actor.name":         "Alden Vance",
+			"actor.last_name":    "Vance",
+			"target.name":        "Mira Thorne",
+			"first_msg":          "A secret pact was sealed at midnight.",
+			"last_msg":           "The conspiracy collapsed in open court.",
+		}
+		sampleTags := map[string]string{
+			"climate": "Cold Subpolar",
+			"magic":   worldmap.Civ.MagicLevel.String(),
+			"coastal": "true",
+		}
+		for i := 0; i < 3; i++ {
+			if s, ok := b.Phrases.Render(key, sampleVars, sampleTags, worldmap.Civ.Rand); ok {
+				samples = append(samples, s)
+			}
+		}
+	}
+	worldMu.RUnlock()
+	writeJSON(res, map[string]any{
+		"key":     key,
+		"samples": samples,
+	})
 }

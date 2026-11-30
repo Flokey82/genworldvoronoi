@@ -1,0 +1,88 @@
+events:
+  - id: arcane.singing_obelisk
+    title: The Singing Ley-Obelisk
+    weight: 11
+    cooldown_years: 20
+    magic_min: Subtle
+    drama_weight: 8.3
+    tags: [magic, mystery, culture]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: attune_the_stone
+        weight: 65
+        event_type: magic
+        tone: triumphant
+        tags: [magic, triumph, lore]
+        modifiers:
+          - { if: "actor.education:Arcane", mult: 2.5 }
+          - { if: "actor.education:Learning", mult: 1.6 }
+        effects:
+          - { op: add_tradition, id: harmonic_masonry, name: "Harmonic Ley-Masonry", description: "Acoustic stone-tuning inspired by singing ley-obelisks." }
+          - { op: add_popularity, who: actor, delta: 0.22 }
+          - { op: add_epithet, who: actor, epithet: "the Resonance-Keeper" }
+        text:
+          - "When #ley_phenomenon# rose around an ancient monolith outside {city.name}, {actor.name} transcribed its harmonic tones — unlocking insights that amazed every scholar of {culture.name}."
+      - id: shattered_surge
+        weight: 35
+        event_type: magic
+        tone: tragic
+        tags: [magic, tragic]
+        effects:
+          - { op: add_stress, who: actor, delta: 24, reason: "surviving an unstable ley-surge" }
+        text:
+          - "Amid #ley_phenomenon# outside {city.name}, a buried obelisk cracked with a thunderclap, leaving {actor.name} shaken by waking visions of forgotten ages."
+
+  - id: arcane.chrono_echo
+    title: The Mirror of Borrowed Years
+    weight: 9
+    cooldown_years: 28
+    magic_min: Subtle
+    drama_weight: 8.4
+    tags: [magic, mystery, prophecy]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: sealed_message
+        weight: 100
+        event_type: magic
+        tone: epic
+        tags: [magic, mystery]
+        effects:
+          - { op: add_stress, who: actor, delta: 12, reason: "hearing a voice from another year" }
+          - { op: schedule_followup, event: arcane.chrono_echo_return, delay_min: 2, delay_max: 5 }
+        text:
+          - "During #ley_phenomenon# in {city.name}, {actor.name} stared into a bowl of {culture.drink} and saw a sealed letter bearing their own handwriting — dated several winters yet to come."
+
+  - id: arcane.chrono_echo_return
+    title: The Unsealing of the Future Letter
+    followup_only: true
+    magic_min: Subtle
+    drama_weight: 8.9
+    tags: [magic, prophecy, triumph]
+    outcomes:
+      - id: warning_heeded
+        weight: 100
+        event_type: magic
+        tone: triumphant
+        tags: [magic, prophecy, triumph]
+        effects:
+          - { op: add_popularity, who: actor, delta: 0.25 }
+          - { op: add_stress, who: actor, delta: -20, reason: "closing the circle of a strange omen" }
+          - { op: spawn_artifact, owner: actor, name: "Chronicle-Glass of {city.name}", material: "star-fused quartz and silver wire", engraving: "Crafted by {actor.name} after the temporal echo of {city.name} came true" }
+        text:
+          - "At last the strange omen closed its circle in {city.name}: remembering the vision from years before, {actor.name} averted a costly blunder and forged the Chronicle-Glass of {city.name} to mark the marvel!"

@@ -1,0 +1,8 @@
+id: maritime_tales
+name: Maritime Tales & Corsairs
+version: 1.0.0
+author: GenWorldVoronoi
+description: Adds coastal ghost-ship storylets, smuggler pacts, leviathan-bone markets, sunken harbor ruins, and sea-shanty ballads.
+load_order: 20
+magic_min: None
+themes: [nautical, trade, adventure]

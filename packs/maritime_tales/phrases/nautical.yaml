@@ -1,0 +1,14 @@
+# Nautical expansions merged directly into the core PhraseBank!
+
+house.motto:
+  - { text: "Salt in Our Veins, Gold in the Hold", when: { coastal: ["true"] } }
+  - { text: "No Reef Breaks Our Keel", when: { coastal: ["true"] } }
+  - { text: "Chart the Gale, Claim the Horizon", when: { coastal: ["true"] } }
+
+chronicle.ending.triumphant:
+  - { text: "By Year {year}, the harbor bells rang wild: {last_msg} Sailors of {culture.name} still #toast_verb# {culture.drink} whenever #sea_omen# greets a homebound sail.", when: { coastal: ["true"] } }
+
+sea_omen:
+  - "silver phosphorescence on the harbor tide"
+  - "a ring of albatrosses circling the lighthouse"
+  - "salt-spray glittering in the lantern-fog"

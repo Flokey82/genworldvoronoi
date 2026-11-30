@@ -1,0 +1,8 @@
+id: arcane_anomalies
+name: Arcane Anomalies & Ley Echoes
+version: 1.0.0
+author: GenWorldVoronoi
+description: Adds singing ley-obelisks, rival apprentice wagers, and multi-year temporal echoes (active in Subtle or Mythic magic worlds).
+load_order: 30
+magic_min: Subtle
+themes: [magic, mystery, fantasy]

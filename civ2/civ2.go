@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"github.com/Flokey82/genworldvoronoi/bio"
+	"github.com/Flokey82/genworldvoronoi/contentpacks"
 	"github.com/Flokey82/genworldvoronoi/geo"
 	"github.com/Flokey82/go_gens/genlanguage"
 )
@@ -78,7 +79,11 @@ type Civ struct {
 	disasterFunc   func(int) geo.GeoDisasterChance
 
 	*History
-	Archive *Archive // Persistent indexed archive of all people (living & dead) and events
+	Archive          *Archive              // Persistent indexed archive of all people (living & dead) and events
+	Packs            *contentpacks.Manager // Layered YAML/JSON content & event packs (embedded core + drop-ins)
+	Storylets        *StoryletRuntime      // Runtime state for declarative storylets & follow-up chains
+	customPredicates map[string]PredicateFunc
+	customEffects    map[string]EffectFunc
 }
 
 func NewCiv(g *geo.Geo, cfg *CivConfig) *Civ {
@@ -88,25 +93,33 @@ func NewCiv(g *geo.Geo, cfg *CivConfig) *Civ {
 	archive := NewArchive()
 	hist := NewHistory(g.Calendar)
 	hist.OnEvent = archive.RecordEvent
+	packMgr, err := contentpacks.Load(cfg.PackDirs, cfg.DisabledPacks)
+	if err != nil {
+		log.Printf("warning: contentpacks load failed: %v", err)
+	}
 	c := &Civ{
-		Geo:            g,
-		CivConfig:      cfg,
-		SoilExhaustion: make([]float64, g.SphereMesh.NumRegions),
-		Tribes:         geo.NewSoloReferences[Tribe](g.SphereMesh.NumRegions),
-		Settlements:    geo.NewSoloReferences[Settlement](g.SphereMesh.NumRegions),
-		Cities:         geo.NewSoloReferences[City](g.SphereMesh.NumRegions),
-		Empires:        geo.NewReferences[Empire](g.SphereMesh.NumRegions),
-		CityStates:     geo.NewReferences[CityState](g.SphereMesh.NumRegions),
-		Cultures:       geo.NewReferences[Culture](g.SphereMesh.NumRegions),
-		Religions:      geo.NewReferences[Religion](g.SphereMesh.NumRegions),
-		Population:     make([]int, g.SphereMesh.NumRegions),
-		Settled:        make([]int64, g.SphereMesh.NumRegions),
-		Suitability:    make([]float64, g.SphereMesh.NumRegions),
-		History:        hist,
-		Archive:        archive,
-		TradeRoutes:    []*TradeRoute{},
-		Relationships:  make(map[ObjectReference]map[ObjectReference]int),
-		disasterFunc:   g.GetGeoDisasterFunc(),
+		Geo:              g,
+		CivConfig:        cfg,
+		SoilExhaustion:   make([]float64, g.SphereMesh.NumRegions),
+		Tribes:           geo.NewSoloReferences[Tribe](g.SphereMesh.NumRegions),
+		Settlements:      geo.NewSoloReferences[Settlement](g.SphereMesh.NumRegions),
+		Cities:           geo.NewSoloReferences[City](g.SphereMesh.NumRegions),
+		Empires:          geo.NewReferences[Empire](g.SphereMesh.NumRegions),
+		CityStates:       geo.NewReferences[CityState](g.SphereMesh.NumRegions),
+		Cultures:         geo.NewReferences[Culture](g.SphereMesh.NumRegions),
+		Religions:        geo.NewReferences[Religion](g.SphereMesh.NumRegions),
+		Population:       make([]int, g.SphereMesh.NumRegions),
+		Settled:          make([]int64, g.SphereMesh.NumRegions),
+		Suitability:      make([]float64, g.SphereMesh.NumRegions),
+		History:          hist,
+		Archive:          archive,
+		Packs:            packMgr,
+		Storylets:        NewStoryletRuntime(),
+		customPredicates: make(map[string]PredicateFunc),
+		customEffects:    make(map[string]EffectFunc),
+		TradeRoutes:      []*TradeRoute{},
+		Relationships:    make(map[ObjectReference]map[ObjectReference]int),
+		disasterFunc:     g.GetGeoDisasterFunc(),
 	}
 	c.navCache = NewNavCache(g, func(from, to *NavTile, cost float64) (float64, bool) {
 		if c.Tribes.GetIDAt(to.ID) != -1 {
@@ -321,6 +334,9 @@ func (m *Civ) Tick() {
 	m.tickPlagues()
 	m.tickFestivals()
 	m.tickFolklore()
+
+	// Run declarative data-driven Storylets from enabled content packs!
+	m.tickStorylets()
 
 	// Keep Archive world registries synchronized.
 	m.Archive.SyncWorldState(m)

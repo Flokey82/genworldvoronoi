@@ -1,0 +1,33 @@
+ruins:
+  - id: maritime.barnacle_lighthouse
+    name: The Barnacle-Crowned Lighthouse
+    style: Spiral sea-shell masonry and oxidized copper mirrors
+    lore: Built atop a drowned headland by vanished navigators, its salt-encrusted beacon tower still shelters waterproof chart tubes.
+    relic: Lantern of the Unerring Bearing
+    coastal: true
+  - id: maritime.coral_drydock
+    name: The Sunken Coral Drydock
+    style: Interlocking tide-stone slips grown over with crimson coral
+    lore: At lowest spring tide, the ribs of giant ancient hulls surface beside bronze shipwright tools.
+    relic: Shipwright's Tidesilver Astrolabe
+    coastal: true
+
+ballads:
+  - id: maritime.shanty_wonder
+    tag: wonder
+    title: Haul Away for {place}
+    tone: triumphant
+    verses:
+      - "Heave on the hawser and pour out the {drink},"
+      - "Raise up the beacon right down to the brink;"
+      - "From {place}'s high tower the sea-lanterns shine,"
+      - "To guide {culture.name} sailors across the dark brine."
+  - id: maritime.shanty_default
+    tag: default
+    title: Shanty of the Salt-Sprayed Year
+    tone: epic
+    verses:
+      - "The tide brought a story to {place} at dawn,"
+      - "When banners in {attire} were hoisted and drawn;"
+      - "So lift up your {drink} while the anchor chains groan,"
+      - "For Year {year} made legends in timber and stone."

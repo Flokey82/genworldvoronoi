@@ -1,0 +1,114 @@
+events:
+  - id: maritime.ghost_galley
+    title: The Drift of the Unmanned Galley
+    weight: 11
+    cooldown_years: 20
+    drama_weight: 8.2
+    tags: [nautical, mystery, trade]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 20
+      city:
+        kind: city
+        filter:
+          coastal: true
+          min_pop: 250
+    outcomes:
+      - id: salvage_the_charts
+        weight: 60
+        event_type: maritime
+        tone: triumphant
+        tags: [nautical, triumph, artifact]
+        modifiers:
+          - { if: "actor.trait:Brave", mult: 2.0 }
+        effects:
+          - { op: spawn_artifact, owner: actor, name: "Rutter of the Silent Hull", material: "waxed seal-skin and brass clasps", engraving: "Recovered by {actor.name} from a derelict galley drifting into {city.name}" }
+          - { op: grant_gold, who: actor, delta: 95 }
+          - { op: add_epithet, who: actor, epithet: "the Tide-Claimer" }
+        text:
+          - "Beneath #sea_omen#, an unmanned trireme drifted into {city.name}'s harbor; {actor.name} boarded the creaking deck and claimed the Rutter of the Silent Hull and a chest of foreign silver!"
+      - id: burn_the_hulk
+        weight: 40
+        event_type: maritime
+        tone: epic
+        tags: [nautical, mystery]
+        modifiers:
+          - { if: "actor.trait:Paranoid", mult: 2.2 }
+        effects:
+          - { op: add_popularity, who: actor, delta: 0.16 }
+          - { op: add_stress, who: actor, delta: 10, reason: "fearing a plague-ship at the jetty" }
+        text:
+          - "When an empty black-sailed galley drifted toward {city.name} amid #sea_omen#, {actor.name} ordered fire-arrows loosed from the breakwater rather than risk a cursed cargo."
+
+  - id: maritime.smuggler_pact
+    title: The Midnight Cove Bargain
+    weight: 10
+    cooldown_years: 18
+    drama_weight: 7.9
+    tags: [nautical, intrigue, trade]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 20
+          traits_any: [Ambitious, Deceptive, Greedy]
+      city:
+        kind: city
+        filter:
+          coastal: true
+    outcomes:
+      - id: illicit_profit
+        weight: 65
+        event_type: intrigue
+        tone: epic
+        tags: [intrigue, secret, trade]
+        effects:
+          - { op: grant_gold, who: actor, delta: 120 }
+          - { op: record_secret, subject: actor, kind: Smuggling, summary: "{actor.name} took hush-silver from contraband smugglers in the sea-caves outside {city.name}" }
+        text:
+          - "By hooded lantern in the tide-caves outside {city.name}, {actor.name} struck a secret compact with contraband captains, pocketing 120 gold in untaxed spices and {culture.primary_dye} dye."
+      - id: harbor_raid
+        weight: 35
+        event_type: scandal
+        tone: tragic
+        tags: [scandal, intrigue, trade]
+        modifiers:
+          - { if: "city.has_role:Spymaster", mult: 2.0 }
+        effects:
+          - { op: add_popularity, who: actor, delta: -0.22 }
+          - { op: plant_rumor, target: actor, is_true: true, text: "{actor.name}'s seal was found on seized contraband crates in {city.name}" }
+        text:
+          - "Harbor wardens in {city.name} raided a midnight skiff and discovered {actor.name}'s wax seal stamped on contraband crates of {culture.drink} and dye."
+
+  - id: maritime.leviathan_bone_market
+    title: The Beached Leviathan
+    weight: 9
+    cooldown_years: 25
+    drama_weight: 8.0
+    tags: [nautical, culture, heartwarming]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      city:
+        kind: city
+        filter:
+          coastal: true
+    outcomes:
+      - id: grand_carving_feast
+        weight: 100
+        event_type: culture
+        tone: heartwarming
+        tags: [nautical, culture, heartwarming]
+        effects:
+          - { op: add_tradition, id: scrimshaw_guild, name: "Leviathan Scrimshaw", description: "Intricate ivory and whalebone carving born from coastal harvests." }
+          - { op: add_stress, who: actor, delta: -18, reason: "celebrating a bountiful coastal harvest" }
+          - { op: grant_gold, who: actor, delta: 65 }
+        text:
+          - "After #weather_omen# washed a colossal deep-sea leviathan onto the shingle of {city.name}, {actor.name} organized carvers and oil-renderers, sparking a week-long feast of {culture.dish} and a prized new scrimshaw craft."

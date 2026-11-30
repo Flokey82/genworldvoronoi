@@ -78,6 +78,11 @@ func (m *Civ) GenerateTribeClanName(regionID int, c *Culture) string {
 		}
 	}
 	if totem != "" {
+		if b := m.PackBundle(); b != nil && b.Phrases != nil {
+			if s, ok := b.Phrases.Render("clan.totem_format", map[string]string{"totem": totem}, m.buildTemplateTags(regionID, ""), rng); ok && s != "" {
+				return s
+			}
+		}
 		forms := []string{
 			fmt.Sprintf("Clan of the %s", totem),
 			fmt.Sprintf("The %s Kin", totem),
@@ -398,11 +403,18 @@ func (m *Civ) createDynasticHouse(last string, rep *Person, founder *PersonRecor
 		charge, chargeLabel = "tree", "Ancient Tree"
 	}
 
-	mottos := []string{
-		"In Frost, Unbroken", "By Silk and Silver", "Roots Deeper Than Stone",
-		"From Ash, We Rise", "Stars Above the Storm", "Quiet Hands, Sharp Thorns",
-		"Honor Outlasts Gold", "We Remember Every Debt", "Through Tempest to Harbor",
-		"Light in the Deep Woods", "Blood Keeps Its Oath", "The Hearth Never Dies",
+	motto := ""
+	if b := m.PackBundle(); b != nil && b.Phrases != nil {
+		motto, _ = b.Phrases.Render("house.motto", m.buildTemplateVars(rep, nil, rep.City, rep.Region), m.buildTemplateTags(rep.Region, ""), rng)
+	}
+	if motto == "" {
+		mottos := []string{
+			"In Frost, Unbroken", "By Silk and Silver", "Roots Deeper Than Stone",
+			"From Ash, We Rise", "Stars Above the Storm", "Quiet Hands, Sharp Thorns",
+			"Honor Outlasts Gold", "We Remember Every Debt", "Through Tempest to Harbor",
+			"Light in the Deep Woods", "Blood Keeps Its Oath", "The Hearth Never Dies",
+		}
+		motto = mottos[rng.Intn(len(mottos))]
 	}
 	founderID, founderName, foundedYear := rep.ID, rep.Name(), m.Geo.Calendar.GetYear()
 	if founder != nil {
@@ -421,7 +433,7 @@ func (m *Civ) createDynasticHouse(last string, rep *Person, founder *PersonRecor
 		ID:       len(m.Houses) + 1,
 		LastName: last,
 		Name:     "House " + last,
-		Motto:    mottos[rng.Intn(len(mottos))],
+		Motto:    motto,
 		Heraldry: HouseHeraldry{
 			FieldHex:     fieldHex,
 			SecondaryHex: secHex,

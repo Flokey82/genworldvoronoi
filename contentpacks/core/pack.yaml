@@ -1,0 +1,8 @@
+id: core
+name: Core Living Legends
+version: 1.0.0
+author: GenWorldVoronoi
+description: Built-in phrases, grammars, pre-history ruins, plague strains, folk ballads, and emergent court & life storylets.
+load_order: 0
+magic_min: None
+themes: [core, historical, fantasy]

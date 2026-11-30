@@ -516,9 +516,28 @@ func (m *Civ) composeCausalStory(chain []*EventRecord) *Story {
 	}
 
 	// Build rich sensory multi-paragraph prose grounded in local climate, weather & vernacular culture!
+	// Draw varied phrasings from the active Content Pack PhraseBank (with LRU anti-repetition!).
 	var para strings.Builder
-	fmt.Fprintf(&para, "In Year %d, beneath the %s skies and %s of the %s — a folk clad in %s who gathered over %s and %s — a turning point began: %s",
-		first.Year, weatherAtmo, archPhrase, cultName, attirePhrase, dish, drink, first.Message)
+	pbVars := map[string]string{
+		"year":               fmt.Sprintf("%d", first.Year),
+		"weather.atmosphere": weatherAtmo,
+		"culture.arch":       archPhrase,
+		"culture.name":       cultName,
+		"culture.attire":     attirePhrase,
+		"culture.dish":       dish,
+		"culture.drink":      drink,
+		"first_msg":          first.Message,
+	}
+	pbTags := m.buildTemplateTags(regionID, string(tone))
+	var opening string
+	if b := m.PackBundle(); b != nil && b.Phrases != nil {
+		opening, _ = b.Phrases.Render("chronicle.opening", pbVars, pbTags, m.Rand)
+	}
+	if opening == "" {
+		opening = fmt.Sprintf("In Year %d, beneath the %s skies and %s of the %s — a folk clad in %s who gathered over %s and %s — a turning point began: %s",
+			first.Year, weatherAtmo, archPhrase, cultName, attirePhrase, dish, drink, first.Message)
+	}
+	para.WriteString(opening)
 
 	if len(chain) > 2 {
 		para.WriteString("\n\n")
@@ -529,13 +548,28 @@ func (m *Civ) composeCausalStory(chain []*EventRecord) *Story {
 	}
 	if len(chain) > 1 {
 		para.WriteString("\n\n")
+		pbVars["year"] = fmt.Sprintf("%d", last.Year)
+		pbVars["last_msg"] = last.Message
+		endKey := "chronicle.ending.triumphant"
 		if tone == ToneTragic {
-			fmt.Fprintf(&para, "Yet sorrow had the final word in Year %d: %s Long afterward, singers of %s still recalled the tale in hushed voices.",
-				last.Year, last.Message, cultName)
-		} else {
-			fmt.Fprintf(&para, "At last, in Year %d, triumph rang across the land: %s To this day, the %s raise cups of %s in memory of that hour.",
-				last.Year, last.Message, cultName, drink)
+			endKey = "chronicle.ending.tragic"
+		} else if tone == ToneHeartwarming {
+			endKey = "chronicle.ending.heartwarming"
 		}
+		var ending string
+		if b := m.PackBundle(); b != nil && b.Phrases != nil {
+			ending, _ = b.Phrases.Render(endKey, pbVars, pbTags, m.Rand)
+		}
+		if ending == "" {
+			if tone == ToneTragic {
+				ending = fmt.Sprintf("Yet sorrow had the final word in Year %d: %s Long afterward, singers of %s still recalled the tale in hushed voices.",
+					last.Year, last.Message, cultName)
+			} else {
+				ending = fmt.Sprintf("At last, in Year %d, triumph rang across the land: %s To this day, the %s raise cups of %s in memory of that hour.",
+					last.Year, last.Message, cultName, drink)
+			}
+		}
+		para.WriteString(ending)
 	}
 
 	beats := make([]StoryBeat, 0, len(chain))

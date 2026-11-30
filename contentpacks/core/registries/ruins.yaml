@@ -1,0 +1,49 @@
+ruins:
+  - id: core.basalt_observatory
+    name: The Sunken Basalt Observatory
+    style: Cyclopean obsidian domes and brass star-rings
+    lore: Built by nameless sky-watchers before the first tribes lit fires, its lenses still align with forgotten constellations.
+    relic: Astrolabe of the First Dawn
+  - id: core.glass_dune_vaults
+    name: The Glass-Dune Vaults
+    style: Vitrified sand-brick colonnades
+    lore: Carved into lightning-fused dunes, its wind-whistling corridors preserve frescoes of a vanished inland sea.
+    relic: Sun-Mirror Diadem
+    climates: ["Hot Arid", "Mediterranean"]
+  - id: core.frost_spire_ossuary
+    name: Frost-Spire Ossuary
+    style: Glacier-cut slate arches and mammoth-rib trusses
+    lore: An ice-locked sanctuary where ancient hearth-keepers sealed away their winter chronicles in copper cylinders.
+    relic: Horn of the Glacial Watch
+    climates: ["Cold Subpolar", "Continental"]
+  - id: core.star_sanctum
+    name: Moss-Swallowed Star Sanctum
+    style: Stepped jade terraces overgrown with glowing lichen
+    lore: Vines pry apart carved ley-channels that hum faintly whenever monsoon thunder rolls overhead.
+    relic: Resonant Jade Scepter
+    climates: ["Hot Humid", "Temperate"]
+  - id: core.ember_crypt
+    name: The Ember-Crypt of Ash
+    style: Terraced pumice vaults braced with bronze
+    lore: Buried by an age-old eruption, its workshops still hold half-cast blades and maps of sunken coasts.
+    relic: Cinder-Forged Signet
+  - id: core.whispering_monoliths
+    name: The Whispering Monolith Ring
+    style: Cantilevered granite megaliths etched with tidal glyphs
+    lore: Travelers swear the stones still repeat fragments of oaths sworn ten centuries before any living tongue.
+    relic: Tide-Warden's Compass
+  - id: core.amber_cisterns
+    name: The Amber-Vault Cisterns
+    style: Subterranean limestone arches lined with fossil resin
+    lore: Engineered to catch desert dew for a lost caravan metropolis whose name survives in no ledger.
+    relic: Chalice of Petrified Honey
+  - id: core.echoing_bellfoundry
+    name: The Silent Bell-Foundry
+    style: Vaulted red-brick kilns and cracked bronze galleries
+    lore: A guild of ancient metallurgists cast bells said to calm storms until an earthquake buried the forge whole.
+    relic: Tuning-Bell of Still Winds
+  - id: core.root_catacombs
+    name: The Root-Bound Library
+    style: Petrified timber pillars woven through living caverns
+    lore: Clay tablets nested inside fossilized roots record star-tables and remedies older than any living tongue.
+    relic: Codex of the First Harvest

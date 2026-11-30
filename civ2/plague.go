@@ -76,14 +76,32 @@ func (m *Civ) tickPlagues() {
 
 	strain := "Crimson Fever"
 	name := "The Crimson Sweating Sickness"
+	hasFungi := false
 	if m.Bio != nil {
 		eco := m.Bio.GetRegionalEcology([]int{origin.ID})
 		if len(eco.EdibleFungi) > 0 && m.Rand.Float64() < 0.5 {
+			hasFungi = true
 			strain = "Fungal Spore-Blight"
 			name = fmt.Sprintf("The Pale %s Cough", eco.EdibleFungi[0].Name)
 		}
 	}
-	if strain == "Crimson Fever" {
+	if !hasFungi {
+		if b := m.PackBundle(); b != nil && len(b.Plagues) > 0 {
+			coastal := m.isRegionCoastal(origin.ID)
+			var cands [][2]string
+			for _, pd := range b.Plagues {
+				if !m.magicAtLeast(pd.MinMagic) || (pd.Coastal && !coastal) || pd.Fungal {
+					continue
+				}
+				cands = append(cands, [2]string{pd.Strain, pd.Name})
+			}
+			if len(cands) > 0 {
+				pick := cands[m.Rand.Intn(len(cands))]
+				strain, name = pick[0], pick[1]
+			}
+		}
+	}
+	if strain == "Crimson Fever" && name == "The Crimson Sweating Sickness" {
 		choices := [][2]string{
 			{"Crimson Fever", "The Crimson Fever"},
 			{"Salt-Lung", "The Harbor Salt-Lung"},

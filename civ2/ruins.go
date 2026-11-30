@@ -102,50 +102,35 @@ func (m *Civ) seedPreHistoryRuins() {
 		Lore  string
 		Relic string
 	}
-	templates := []ruinTemplate{
-		{
-			Name:  "The Sunken Basalt Observatory",
-			Style: "Cyclopean obsidian domes and brass star-rings",
-			Lore:  "Built by nameless sky-watchers before the first tribes lit fires, its lenses still align with forgotten constellations.",
-			Relic: "Astrolabe of the First Dawn",
-		},
-		{
-			Name:  "The Glass-Dune Vaults",
-			Style: "Vitrified sand-brick colonnades",
-			Lore:  "Carved into lightning-fused dunes, its wind-whistling corridors preserve frescoes of a vanished inland sea.",
-			Relic: "Sun-Mirror Diadem",
-		},
-		{
-			Name:  "Frost-Spire Ossuary",
-			Style: "Glacier-cut slate arches and mammoth-rib trusses",
-			Lore:  "An ice-locked sanctuary where ancient hearth-keepers sealed away their winter chronicles in copper cylinders.",
-			Relic: "Horn of the Glacial Watch",
-		},
-		{
-			Name:  "Moss-Swallowed Star Sanctum",
-			Style: "Stepped jade terraces overgrown with glowing lichen",
-			Lore:  "Vines pry apart carved ley-channels that hum faintly whenever monsoon thunder rolls overhead.",
-			Relic: "Resonant Jade Scepter",
-		},
-		{
-			Name:  "The Ember-Crypt of Ash",
-			Style: "Terraced pumice vaults braced with bronze",
-			Lore:  "Buried by an age-old eruption, its workshops still hold half-cast blades and maps of sunken coasts.",
-			Relic: "Cinder-Forged Signet",
-		},
-		{
-			Name:  "The Whispering Monolith Ring",
-			Style: "Cantilevered granite megaliths etched with tidal glyphs",
-			Lore:  "Travelers swear the stones still repeat fragments of oaths sworn ten centuries before any living tongue.",
-			Relic: "Tide-Warden's Compass",
-		},
-		{
-			Name:  "The Amber-Vault Cisterns",
-			Style: "Subterranean limestone arches lined with fossil resin",
-			Lore:  "Engineered to catch desert dew for a lost caravan metropolis whose name survives in no ledger.",
-			Relic: "Chalice of Petrified Honey",
-		},
+	var templates []ruinTemplate
+	if b := m.PackBundle(); b != nil && len(b.Ruins) > 0 {
+		for _, rd := range b.Ruins {
+			if !m.magicAtLeast(rd.MinMagic) {
+				continue
+			}
+			templates = append(templates, ruinTemplate{
+				Name: rd.Name, Style: rd.Style, Lore: rd.Lore, Relic: rd.Relic,
+			})
+		}
 	}
+	if len(templates) == 0 {
+		templates = []ruinTemplate{
+			{
+				Name:  "The Sunken Basalt Observatory",
+				Style: "Cyclopean obsidian domes and brass star-rings",
+				Lore:  "Built by nameless sky-watchers before the first tribes lit fires, its lenses still align with forgotten constellations.",
+				Relic: "Astrolabe of the First Dawn",
+			},
+			{
+				Name:  "The Glass-Dune Vaults",
+				Style: "Vitrified sand-brick colonnades",
+				Lore:  "Carved into lightning-fused dunes, its wind-whistling corridors preserve frescoes of a vanished inland sea.",
+				Relic: "Sun-Mirror Diadem",
+			},
+		}
+	}
+	// Shuffle templates deterministically so worlds draw varied ruins from core + drop-in packs!
+	rng.Shuffle(len(templates), func(i, j int) { templates[i], templates[j] = templates[j], templates[i] })
 
 	usedRegions := make(map[int]bool)
 	for i := 0; i < targetCount; i++ {

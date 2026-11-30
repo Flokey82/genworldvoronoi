@@ -1,0 +1,56 @@
+# Core Chronicle Openings, Transitions, Endings & Grammar Fragments
+# Authors can append more variants from any drop-in pack in ./packs/<name>/phrases/
+
+chronicle.opening:
+  - "In Year {year}, beneath the {weather.atmosphere} skies and {culture.arch} of the {culture.name} — a folk clad in {culture.attire} who gathered over {culture.dish} and {culture.drink} — a turning point began: {first_msg}"
+  - "The annals of {culture.name} mark Year {year} as a hinge of fate. While #weather_omen# swept past their {culture.arch} and tables held {culture.dish}, a story took root: {first_msg}"
+  - "In Year {year}, among the {culture.name} in their {culture.attire} and halls of {culture.arch}, #omen_sign# greeted the season — and soon came the spark: {first_msg}"
+  - "Old ledgers of {culture.name} preserve the memory of Year {year}, when {weather.atmosphere} winds blew over cups of {culture.drink} and history shifted: {first_msg}"
+
+chronicle.ending.tragic:
+  - "Yet sorrow had the final word in Year {year}: {last_msg} Long afterward, singers of {culture.name} recalled the tale in #hushed_mood#."
+  - "So the curtain fell in Year {year}: {last_msg} Even today, when #weather_omen# rattles the rafters of {culture.name}, elders speak of that hour in #hushed_mood#."
+  - "Grief sealed the ledger in Year {year}: {last_msg} To this day, travelers pouring {culture.drink} in {culture.name} pause to remember what was lost."
+
+chronicle.ending.triumphant:
+  - "At last, in Year {year}, triumph rang across the land: {last_msg} To this day, the {culture.name} #toast_verb# {culture.drink} in memory of that hour."
+  - "Fortune turned bright in Year {year}: {last_msg} Across the halls of {culture.name}, songs of that victory still echo whenever {culture.drink} is poured."
+  - "In Year {year}, resolve carried the day: {last_msg} Children of {culture.name} still hear the tale beside the hearth, proud of those who stood firm."
+
+chronicle.ending.heartwarming:
+  - "Peace found a quiet home in Year {year}: {last_msg} In the inns of {culture.name}, folks still #toast_verb# {culture.drink} to the kindness that outlasted old wounds."
+  - "Warmth returned to {culture.name} in Year {year}: {last_msg} Elders still smile when recalling how grace mended what pride had torn."
+
+# Reusable Tracery-style grammar fragments
+weather_omen:
+  - { text: "biting winter sleet", when: { climate: ["Cold Subpolar", "Continental"] } }
+  - { text: "dry ochre squalls", when: { climate: ["Hot Arid"] } }
+  - { text: "warm monsoon sheets", when: { climate: ["Hot Humid"] } }
+  - { text: "salt-laced sea gales", when: { climate: ["Mediterranean"] } }
+  - "restless autumn gales"
+  - "lantern-mist and drifting rain"
+
+hushed_mood:
+  - "hushed voices"
+  - "sober silence"
+  - "smoke-dimmed tavern corners"
+  - "low, mournful refrains"
+
+toast_verb:
+  - "raise cups of"
+  - "lift horn-mugs of"
+  - "pour high their"
+  - "share bowls of"
+
+omen_sign:
+  - "a ring of pale fire around the moon"
+  - "migrating flocks wheeling twice above the roofs"
+  - "an unusually quiet frost before dawn"
+  - "distant thunder rolling from a clear horizon"
+  - { text: "faint violet sparks along the ley-stones", when: { magic: ["Subtle", "Mythic"] } }
+
+relic_material:
+  - "meteoric iron and inlaid silver"
+  - "carved bone and beaten bronze"
+  - "burnished copper and sea-glass"
+  - "aged heartwood bound in brass"

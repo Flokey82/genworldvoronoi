@@ -47,6 +47,8 @@ type CivConfig struct {
 	MigrationFatalityChance                       float64 // Chance of death during migration per region traversed.
 	SeedEntities                            bool       // Enable legacy pre-seeding of cities, empires, etc. If false, turns on Cradle of Civilization mode.
 	MagicLevel                              MagicLevel // Configurable fantasy/magic intensity (default: MagicSubtle)
+	PackDirs                                []string   // Optional directories to auto-discover drop-in content packs
+	DisabledPacks                           []string   // Optional list of pack IDs to start disabled
 }
 
 // NewCivConfig returns a new config for civilization generation.
@@ -73,5 +75,6 @@ func NewCivConfig() *CivConfig {
 		MigrationFatalityChance:                       0.02,
 		SeedEntities:                            true,
 		MagicLevel:                              MagicSubtle,
+		PackDirs:                                []string{"packs"},
 	}
 }

@@ -1,0 +1,11 @@
+# Arcane phrase & grammar additions (active whenever Subtle/Mythic magic is enabled!)
+
+house.motto:
+  - { text: "Where Ley-Lines Cross, We Stand", when: { magic: ["Subtle", "Mythic"] } }
+  - { text: "Star-Glass Never Forgets", when: { magic: ["Subtle", "Mythic"] } }
+
+ley_phenomenon:
+  - "a chorus of humming violet sparks"
+  - "luminous motes drifting upward through the rain"
+  - "frost-flowers blooming in spirals across warm stone"
+  - "lantern flames turning momentarily cobalt blue"

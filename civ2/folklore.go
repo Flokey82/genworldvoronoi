@@ -252,6 +252,77 @@ func (m *Civ) buildBalladFromEvent(ev *EventRecord) *FolkBallad {
 	} else if s := m.Settlements.GetAt(ev.RegionID); s != nil {
 		place = s.Name
 	}
+
+	// Determine ballad theme tag and check Content Packs ballad registry first!
+	balladTag := "default"
+	switch {
+	case tagSet["mythic"] || tagSet["triumph"]:
+		balladTag = "mythic"
+	case tagSet["romance"] || tagSet["forbidden_love"]:
+		balladTag = "romance"
+	case tagSet["plague"] && tagSet["cure"]:
+		balladTag = "plague_cure"
+	case tagSet["plague"]:
+		balladTag = "plague"
+	case tagSet["poison"] || tagSet["betrayal"] || tagSet["conspiracy"] || tagSet["scandal"]:
+		balladTag = "intrigue"
+	case tagSet["wonder"]:
+		balladTag = "wonder"
+	case tagSet["prophecy"]:
+		balladTag = "prophecy"
+	case tagSet["feud"]:
+		balladTag = "feud"
+	}
+
+	if b := m.PackBundle(); b != nil && len(b.Ballads) > 0 {
+		var matching []int
+		for i, bd := range b.Ballads {
+			if bd.Tag == balladTag {
+				matching = append(matching, i)
+			}
+		}
+		if len(matching) == 0 {
+			for i, bd := range b.Ballads {
+				if bd.Tag == "default" {
+					matching = append(matching, i)
+				}
+			}
+		}
+		if len(matching) > 0 {
+			bd := b.Ballads[matching[m.Rand.Intn(len(matching))]]
+			bVars := map[string]string{
+				"drink":        drink,
+				"attire":       attire,
+				"place":        place,
+				"culture.name": cultName,
+				"year":         fmt.Sprintf("%d", ev.Year),
+			}
+			bTags := m.buildTemplateTags(ev.RegionID, bd.Tone)
+			verses := make([]string, len(bd.Verses))
+			for i, v := range bd.Verses {
+				verses[i] = b.Phrases.ExpandText(v, bVars, bTags, m.Rand)
+			}
+			title := b.Phrases.ExpandText(bd.Title, bVars, bTags, m.Rand)
+			tone := bd.Tone
+			if tone == "" {
+				tone = string(ToneEpic)
+			}
+			return &FolkBallad{
+				ID:           len(m.Ballads) + 1,
+				Title:        title,
+				Year:         ev.Year,
+				CultureID:    cultID,
+				CultureName:  cultName,
+				BardName:     bardName,
+				RegionID:     ev.RegionID,
+				CauseEventID: ev.ID,
+				Tone:         tone,
+				SungOver:     fmt.Sprintf("cups of %s in %s halls", drink, cultName),
+				Verses:       verses,
+			}
+		}
+	}
+
 	title := fmt.Sprintf("The Song of Year %d", ev.Year)
 	tone := string(ToneEpic)
 	var verses []string

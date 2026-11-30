@@ -1,0 +1,33 @@
+# Dynastic House Mottos & Nomadic Clan Naming Formats
+
+house.motto:
+  - { text: "In Frost, Unbroken", when: { climate: ["Cold Subpolar", "Continental"] } }
+  - { text: "We Outlast the Long Winter", when: { climate: ["Cold Subpolar"] } }
+  - { text: "Water Found Where None Dare Look", when: { climate: ["Hot Arid"] } }
+  - { text: "Sun-Forged and Steadfast", when: { climate: ["Hot Arid", "Mediterranean"] } }
+  - { text: "Through Monsoon and Mire, We Stand", when: { climate: ["Hot Humid"] } }
+  - { text: "Stars Above the Ley-Storm", when: { magic: ["Subtle", "Mythic"] } }
+  - "By Silk and Silver"
+  - "Roots Deeper Than Stone"
+  - "From Ash, We Rise"
+  - "Stars Above the Storm"
+  - "Quiet Hands, Sharp Thorns"
+  - "Honor Outlasts Gold"
+  - "We Remember Every Debt"
+  - "Through Tempest to Harbor"
+  - "Light in the Deep Woods"
+  - "Blood Keeps Its Oath"
+  - "The Hearth Never Dies"
+  - "No Crown Without Counsel"
+  - "Steel Tempered by Patience"
+  - "Watch the Tides, Keep the Word"
+  - "Our Banners Never Bow"
+  - "First to the Breach, Last to Forget"
+
+clan.totem_format:
+  - "Clan of the {totem}"
+  - "The {totem} Kin"
+  - "The {totem} Walkers"
+  - "Sons of the {totem}"
+  - "Keepers of the {totem}"
+  - "The {totem} Hearth-Band"
