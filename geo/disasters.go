@@ -42,6 +42,8 @@ var (
 	DisVolcano    = Disaster{"Volcanic Eruption", 0.4, 0.6}
 	DisPlague     = Disaster{"Plague", 0.2, 0.8}
 	DisSandstorm  = Disaster{"Sandstorm", 0.9, 0.1}
+	DisCyclone    = Disaster{"Tropical Cyclone", 0.6, 0.18}
+	DisBlizzard   = Disaster{"Severe Blizzard", 0.7, 0.12}
 )
 
 func RandDisaster(dis []Disaster) Disaster {

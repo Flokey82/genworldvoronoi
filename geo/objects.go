@@ -2,6 +2,7 @@ package geo
 
 import (
 	"sort"
+	"sync"
 
 	"github.com/Flokey82/go_gens/utils"
 )
@@ -36,6 +37,7 @@ type SetNeedsUpdate interface {
 }
 
 type PSliceMinMax[T float64 | int] struct {
+	mu          sync.RWMutex
 	Values      []T
 	Impacts     []SetNeedsUpdate
 	NeedsUpdate bool
@@ -53,6 +55,10 @@ func NewPSliceMinMax[T float64 | int](numRegions int, updateFunc func() []T) *PS
 }
 
 func minMax2[T float64 | int](values []T) (T, T) {
+	if len(values) == 0 {
+		var zero T
+		return zero, zero
+	}
 	min := values[0]
 	max := values[0]
 	for _, v := range values {
@@ -67,29 +73,52 @@ func minMax2[T float64 | int](values []T) (T, T) {
 }
 
 func (ps *PSliceMinMax[T]) SetValues(values []T) {
+	ps.mu.Lock()
 	ps.Values = values
 	ps.Min, ps.Max = minMax2(values)
 	ps.NeedsUpdate = false
-	for _, impact := range ps.Impacts {
+	impacts := ps.Impacts
+	ps.mu.Unlock()
+	for _, impact := range impacts {
 		impact.SetNeedsUpdate()
 	}
 }
 
 func (ps *PSliceMinMax[T]) GetValues() []T {
+	ps.mu.RLock()
+	if !ps.NeedsUpdate {
+		vals := ps.Values
+		ps.mu.RUnlock()
+		return vals
+	}
+	ps.mu.RUnlock()
+
+	ps.mu.Lock()
 	if ps.NeedsUpdate {
 		if ps.UpdateFunc == nil {
-			panic("PropertySlice has no update function")
+			vals := ps.Values
+			ps.mu.Unlock()
+			return vals
 		}
-		ps.SetValues(ps.UpdateFunc())
+		fn := ps.UpdateFunc
+		ps.mu.Unlock()
+		vals := fn()
+		ps.SetValues(vals)
+		return vals
 	}
-	return ps.Values
+	vals := ps.Values
+	ps.mu.Unlock()
+	return vals
 }
 
 func (ps *PSliceMinMax[T]) SetNeedsUpdate() {
+	ps.mu.Lock()
 	ps.NeedsUpdate = true
+	ps.mu.Unlock()
 }
 
 type PSlice[T any] struct {
+	mu          sync.RWMutex
 	Values      []T
 	Impacts     []SetNeedsUpdate
 	NeedsUpdate bool
@@ -105,25 +134,48 @@ func NewPSlice[T any](numRegions int, updateFunc func(oldVals []T) []T) *PSlice[
 }
 
 func (ps *PSlice[T]) SetValues(values []T) {
+	ps.mu.Lock()
 	ps.Values = values
 	ps.NeedsUpdate = false
-	for _, impact := range ps.Impacts {
+	impacts := ps.Impacts
+	ps.mu.Unlock()
+	for _, impact := range impacts {
 		impact.SetNeedsUpdate()
 	}
 }
 
 func (ps *PSlice[T]) GetValues() []T {
+	ps.mu.RLock()
+	if !ps.NeedsUpdate {
+		vals := ps.Values
+		ps.mu.RUnlock()
+		return vals
+	}
+	ps.mu.RUnlock()
+
+	ps.mu.Lock()
 	if ps.NeedsUpdate {
 		if ps.UpdateFunc == nil {
-			panic("PropertySlice has no update function")
+			vals := ps.Values
+			ps.mu.Unlock()
+			return vals
 		}
-		ps.SetValues(ps.UpdateFunc(ps.Values))
+		fn := ps.UpdateFunc
+		old := ps.Values
+		ps.mu.Unlock()
+		vals := fn(old)
+		ps.SetValues(vals)
+		return vals
 	}
-	return ps.Values
+	vals := ps.Values
+	ps.mu.Unlock()
+	return vals
 }
 
 func (ps *PSlice[T]) SetNeedsUpdate() {
+	ps.mu.Lock()
 	ps.NeedsUpdate = true
+	ps.mu.Unlock()
 }
 
 // Generic type constraint for T

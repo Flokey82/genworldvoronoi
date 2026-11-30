@@ -2,8 +2,8 @@ package geo
 
 import (
 	"container/heap"
-	"container/list"
 	"math"
+	"math/rand"
 	"sort"
 
 	"github.com/Flokey82/genideas/genfibonaccisphere"
@@ -17,10 +17,13 @@ const (
 	tecTypeFibonacci = iota
 	tecTypeNoise
 	tecTypeRandom
+	tecTypeSphericalVoronoi
 )
 
-// generatePlates generates a number of plate seed points and starts growing the plates
-// starting from those seeds in a random order.
+// generatePlates generates tectonic plates and their movement vectors.
+// By default (tecTypeSphericalVoronoi), plate centers, movement vectors, and
+// domain-warped boundaries are evaluated directly on the 3D unit sphere so that
+// continents and mountain ranges stay consistent across mesh resolutions (10k..400k+).
 func (m *Geo) generatePlates() {
 	m.ResetRand()
 	mesh := m.SphereMesh
@@ -29,31 +32,24 @@ func (m *Geo) generatePlates() {
 		regPlate[i] = -1
 	}
 
-	//useAlternativePlates := false
-
-	// Pick random regions as seed points for plate generation and for plate vectors.
 	numPlates := min(m.NumPlates, m.NumPoints)
-	// randRegsLatLon := m.PickRandomRegions2(numPlates * 2)
-	randRegs := m.PickRandomRegions(numPlates*2, true)
+	mode := tecTypeSphericalVoronoi
+	if m.GeoConfig.UseLegacyPlateGrowth {
+		mode = tecTypeNoise
+	}
 
-	// Shuffle the regions.
+	if mode == tecTypeSphericalVoronoi {
+		m.generatePlatesSphericalVoronoi(numPlates, regPlate)
+		return
+	}
+
+	// Legacy mesh-dependent seed selection.
+	randRegs := m.PickRandomRegions(numPlates*2, true)
 	m.Rand.Shuffle(len(randRegs), func(i, j int) {
 		randRegs[i], randRegs[j] = randRegs[j], randRegs[i]
 	})
-
-	// The first numPlates regions are the seed points for the plates.
 	plateRegs := randRegs[:numPlates]
-
-	// The remaining regions are used to calculate the plate vectors.
 	vectorRegs := randRegs[numPlates:]
-
-	// In Breadth First Search (BFS) the queue will be all elements in
-	// queue[queue_out ... queue.length-1]. Pushing onto the queue
-	// adds an element to the end, increasing queue.length. Popping
-	// from the queue removes an element from the beginning by
-	// increasing queue_out.
-
-	mode := tecTypeNoise
 
 	switch mode {
 	case tecTypeFibonacci:
@@ -179,6 +175,281 @@ func (m *Geo) generatePlates() {
 	m.PlateToVector = plateVectors
 }
 
+// sphericalPlateField stores the analytical 3D domain-warped Voronoi plate
+// parameters so boundary normals and convergence velocities can be evaluated
+// continuously on the unit sphere without Voronoi edge-angle aliasing.
+type sphericalPlateField struct {
+	seeds        []vectors.Vec3
+	weights      []float64
+	plateRegToK  map[int]int
+	warpMacro    *noise.Noise
+	warpMeso     *noise.Noise
+	freqMacro    float64
+	ampMacro     float64
+	freqMeso     float64
+	ampMeso      float64
+}
+
+func (pf *sphericalPlateField) warp(px, py, pz float64) (qx, qy, qz float64) {
+	fm, am := pf.freqMacro, pf.ampMacro
+	fs, as := pf.freqMeso, pf.ampMeso
+	wx1 := pf.warpMacro.Eval3(px*fm, py*fm, pz*fm)
+	wy1 := pf.warpMacro.Eval3(px*fm+31.7, py*fm-12.3, pz*fm+5.1)
+	wz1 := pf.warpMacro.Eval3(px*fm-19.4, py*fm+47.3, pz*fm-8.9)
+
+	wx2 := pf.warpMeso.Eval3(px*fs+11.3, py*fs-7.1, pz*fs+23.9)
+	wy2 := pf.warpMeso.Eval3(px*fs-29.2, py*fs+17.4, pz*fs-4.6)
+	wz2 := pf.warpMeso.Eval3(px*fs+41.8, py*fs+3.5, pz*fs-37.2)
+
+	qx = px + am*wx1 + as*wx2
+	qy = py + am*wy1 + as*wy2
+	qz = pz + am*wz1 + as*wz2
+	invLen := 1.0 / math.Sqrt(qx*qx+qy*qy+qz*qz)
+	return qx * invLen, qy * invLen, qz * invLen
+}
+
+// boundaryNormal returns the analytical unit tangent normal pointing from plate pA
+// toward plate pB at unit-sphere point pos, independent of mesh discretization.
+func (pf *sphericalPlateField) boundaryNormal(pos vectors.Vec3, pA, pB int) (vectors.Vec3, bool) {
+	kA, okA := pf.plateRegToK[pA]
+	kB, okB := pf.plateRegToK[pB]
+	if !okA || !okB {
+		return vectors.Vec3{}, false
+	}
+	// Build orthonormal tangent basis (e1, e2) at pos.
+	ref := vectors.Vec3{X: 0, Y: 0, Z: 1}
+	if math.Abs(pos.Z) > 0.9 {
+		ref = vectors.Vec3{X: 1, Y: 0, Z: 0}
+	}
+	e1 := pos.Cross(ref).Normalize()
+	e2 := pos.Cross(e1).Normalize()
+
+	evalDiff := func(p vectors.Vec3) float64 {
+		p = p.Normalize()
+		qx, qy, qz := pf.warp(p.X, p.Y, p.Z)
+		sA, sB := pf.seeds[kA], pf.seeds[kB]
+		dA := math.Sqrt((qx-sA.X)*(qx-sA.X)+(qy-sA.Y)*(qy-sA.Y)+(qz-sA.Z)*(qz-sA.Z)) * pf.weights[kA]
+		dB := math.Sqrt((qx-sB.X)*(qx-sB.X)+(qy-sB.Y)*(qy-sB.Y)+(qz-sB.Z)*(qz-sB.Z)) * pf.weights[kB]
+		return dA - dB // <0 in plate A, >0 in plate B
+	}
+
+	const eps = 0.015
+	g1 := evalDiff(vectors.Add3(pos, e1.Mul(eps))) - evalDiff(vectors.Sub3(pos, e1.Mul(eps)))
+	g2 := evalDiff(vectors.Add3(pos, e2.Mul(eps))) - evalDiff(vectors.Sub3(pos, e2.Mul(eps)))
+	grad := vectors.Add3(e1.Mul(g1), e2.Mul(g2))
+	if grad.Len() < 1e-9 {
+		return vectors.Vec3{}, false
+	}
+	return grad.Normalize(), true
+}
+
+// generatePlatesSphericalVoronoi assigns every Voronoi region to a tectonic plate
+// via 3D domain-warped spherical Voronoi cells seeded purely on the unit sphere.
+// Because plate seeds, movement vectors, and warp noise depend only on (Seed, x, y, z)
+// and never on mesh region indices or neighbor-hop counts, landmasses stay stable
+// across arbitrary mesh resolutions (10k..400k+ regions).
+func (m *Geo) generatePlatesSphericalVoronoi(numPlates int, regPlate []int) {
+	rng := rand.New(rand.NewSource(m.Seed ^ 0x51a7e5))
+	numRegions := m.SphereMesh.NumRegions
+	xyz := m.XYZ
+
+	// Sample well-distributed major/medium plate centers (~68%) on the unit sphere,
+	// then wedge minor microplates (~32%, analogous to Arabia, Caribbean, Nazca,
+	// Adriatic, Philippines) directly along the margins between nearby major plates
+	// to create organic peninsulas, straits, inland seas, and intricate borders.
+	seeds := make([]vectors.Vec3, numPlates)
+	vecs := make([]vectors.Vec3, numPlates)
+	weights := make([]float64, numPlates)
+
+	nMain := numPlates
+	if numPlates >= 8 {
+		nMain = int(math.Round(float64(numPlates) * 0.68))
+		if nMain < 5 {
+			nMain = 5
+		}
+	}
+
+	makeTangentVel := func(s vectors.Vec3) vectors.Vec3 {
+		rx, ry, rz := rng.NormFloat64(), rng.NormFloat64(), rng.NormFloat64()
+		rawV := vectors.Vec3{X: rx, Y: ry, Z: rz}
+		dot := vectors.Dot3(rawV, s)
+		tangent := vectors.Sub3(rawV, s.Mul(dot))
+		if tangent.Len() < 1e-6 {
+			tangent = vectors.Vec3{X: -s.Y, Y: s.X, Z: 0}
+		}
+		return tangent.Normalize()
+	}
+
+	goldenAngle := math.Pi * (3.0 - math.Sqrt(5.0))
+	for k := 0; k < nMain; k++ {
+		z := 1.0 - 2.0*(float64(k)+0.5)/float64(nMain)
+		rad := math.Sqrt(math.Max(0, 1.0-z*z))
+		theta := goldenAngle*float64(k) + (rng.Float64()-0.5)*1.1
+		sx := rad*math.Cos(theta) + (rng.Float64()-0.5)*0.35
+		sy := rad*math.Sin(theta) + (rng.Float64()-0.5)*0.35
+		sz := z + (rng.Float64()-0.5)*0.35
+		s := vectors.Vec3{X: sx, Y: sy, Z: sz}.Normalize()
+		seeds[k] = s
+		vecs[k] = makeTangentVel(s)
+
+		// Mix of large major plates (~40%) and medium plates (~60%).
+		if float64(k)/float64(nMain) < 0.40 {
+			weights[k] = 0.68 + rng.Float64()*0.18
+		} else {
+			weights[k] = 0.90 + rng.Float64()*0.18
+		}
+	}
+
+	// Collect candidate neighboring major-plate pairs to host margin microplates.
+	type platePair struct{ a, b int }
+	var pairs []platePair
+	for a := 0; a < nMain; a++ {
+		for b := a + 1; b < nMain; b++ {
+			if vectors.Dist3(seeds[a], seeds[b]) < 1.35 {
+				pairs = append(pairs, platePair{a, b})
+			}
+		}
+	}
+	rng.Shuffle(len(pairs), func(i, j int) { pairs[i], pairs[j] = pairs[j], pairs[i] })
+
+	for k := nMain; k < numPlates; k++ {
+		var s vectors.Vec3
+		if len(pairs) > 0 {
+			pr := pairs[(k-nMain)%len(pairs)]
+			// Place microplate near the margin midpoint between two adjacent major plates.
+			t := 0.35 + rng.Float64()*0.30
+			mid := vectors.Add3(seeds[pr.a].Mul(t), seeds[pr.b].Mul(1.0-t))
+			// Add small tangential jitter along the seam.
+			mid.X += (rng.Float64() - 0.5) * 0.16
+			mid.Y += (rng.Float64() - 0.5) * 0.16
+			mid.Z += (rng.Float64() - 0.5) * 0.16
+			s = mid.Normalize()
+		} else {
+			s = vectors.Vec3{X: rng.NormFloat64(), Y: rng.NormFloat64(), Z: rng.NormFloat64()}.Normalize()
+		}
+		seeds[k] = s
+		vecs[k] = makeTangentVel(s)
+		// Slightly higher weight gives a compact microplate footprint wedged along the margin.
+		weights[k] = 1.16 + rng.Float64()*0.22
+	}
+
+	// Shuffle seed order deterministically so ocean/continent assignment is spatially unbiased.
+	perm := rng.Perm(numPlates)
+	sShuf := make([]vectors.Vec3, numPlates)
+	vShuf := make([]vectors.Vec3, numPlates)
+	wShuf := make([]float64, numPlates)
+	for i, p := range perm {
+		sShuf[i] = seeds[p]
+		vShuf[i] = vecs[p]
+		wShuf[i] = weights[p]
+	}
+	seeds, vecs, weights = sShuf, vShuf, wShuf
+
+	// 2-stage zero-mean 3D domain warp noise (evaluated strictly on unit-sphere xyz ->
+	// resolution-invariant). Note: opensimplex.NewNormalized Eval3 is already zero-mean
+	// in [-1, 1], so we apply it directly without shifting.
+	pf := &sphericalPlateField{
+		seeds:     seeds,
+		weights:   weights,
+		warpMacro: noise.NewNoise(3, 0.55, m.Seed+7919),
+		warpMeso:  noise.NewNoise(3, 0.55, m.Seed+15401),
+		freqMacro: 1.4,
+		ampMacro:  0.44,
+		freqMeso:  3.8,
+		ampMeso:   0.14,
+	}
+
+	regPlateIdx := make([]int, numRegions)
+	various.KickOffChunkWorkers(numRegions, func(start, end int) {
+		for r := start; r < end; r++ {
+			px, py, pz := xyz[3*r], xyz[3*r+1], xyz[3*r+2]
+			qx, qy, qz := pf.warp(px, py, pz)
+
+			bestK := 0
+			bestScore := math.Inf(1)
+			for k := 0; k < numPlates; k++ {
+				dx := qx - seeds[k].X
+				dy := qy - seeds[k].Y
+				dz := qz - seeds[k].Z
+				sc := math.Sqrt(dx*dx+dy*dy+dz*dz) * weights[k]
+				if sc < bestScore {
+					bestScore = sc
+					bestK = k
+				}
+			}
+			regPlateIdx[r] = bestK
+		}
+	})
+
+	// Pick each plate's representative region ID from among the regions that actually
+	// belong to that plate (closest to seeds[k]), avoiding orphan 1-pixel seed islands
+	// inside other plates after domain warping.
+	plateRegs := make([]int, numPlates)
+	bestDist := make([]float64, numPlates)
+	for k := 0; k < numPlates; k++ {
+		plateRegs[k] = -1
+		bestDist[k] = math.Inf(1)
+	}
+	for r := 0; r < numRegions; r++ {
+		k := regPlateIdx[r]
+		s := seeds[k]
+		dx := xyz[3*r] - s.X
+		dy := xyz[3*r+1] - s.Y
+		dz := xyz[3*r+2] - s.Z
+		d2 := dx*dx + dy*dy + dz*dz
+		if d2 < bestDist[k] {
+			bestDist[k] = d2
+			plateRegs[k] = r
+		}
+	}
+	// Fallback only if a plate has zero cells on a very coarse mesh.
+	used := make(map[int]bool, numPlates)
+	for _, pr := range plateRegs {
+		if pr >= 0 {
+			used[pr] = true
+		}
+	}
+	for k := 0; k < numPlates; k++ {
+		if plateRegs[k] >= 0 {
+			continue
+		}
+		s := seeds[k]
+		bestR := 0
+		bestD := math.Inf(1)
+		for r := 0; r < numRegions; r++ {
+			if used[r] {
+				continue
+			}
+			dx := xyz[3*r] - s.X
+			dy := xyz[3*r+1] - s.Y
+			dz := xyz[3*r+2] - s.Z
+			d2 := dx*dx + dy*dy + dz*dz
+			if d2 < bestD {
+				bestD = d2
+				bestR = r
+			}
+		}
+		plateRegs[k] = bestR
+		used[bestR] = true
+	}
+
+	for r := 0; r < numRegions; r++ {
+		regPlate[r] = plateRegs[regPlateIdx[r]]
+	}
+
+	plateVectors := make([]vectors.Vec3, numRegions)
+	pf.plateRegToK = make(map[int]int, numPlates)
+	for k, pr := range plateRegs {
+		plateVectors[pr] = vecs[k]
+		pf.plateRegToK[pr] = k
+	}
+
+	m.PlateRegs = plateRegs
+	m.RegionToPlate = regPlate
+	m.PlateToVector = plateVectors
+	m.plateField = pf
+}
+
 // assignOceanPlates randomly assigns approx. 50% of the plates as ocean plates.
 func (m *Geo) assignOceanPlates() {
 	m.ResetRand()
@@ -232,12 +503,9 @@ func (m *Geo) findCollisions() ([]int, []int, []int, map[int]float64) {
 		inf = math.Inf(-1)
 	}
 
-	const deltaTime = 1e-11 // simulate movement
-
-	// For each region, I want to know how much it's being compressed
-	// into an adjacent region. The "compression" is the change in
-	// distance as the two regions move. I'm looking for the adjacent
-	// region from a different plate that pushes most into this one
+	// For each region, compute the analytical convergence velocity along the
+	// boundary normal with any adjacent region on a different plate. This is
+	// completely dimensionless and independent of Voronoi cell spacing.
 	var mountainRegs, coastlineRegs, oceanRegs []int
 	rOut := make([]int, 0, 6)
 	var bestReg int
@@ -248,30 +516,17 @@ func (m *Geo) findCollisions() ([]int, []int, []int, map[int]float64) {
 		rOut = m.SphereMesh.R_circulate_r(rOut, currentReg)
 		for _, nbReg := range rOut {
 			if regPlate[currentReg] != regPlate[nbReg] {
-				// sometimes I regret storing xyz in a compact array...
 				currentPos := various.ConvToVec3(m.XYZ[3*currentReg : 3*currentReg+3])
 				neighborPos := various.ConvToVec3(m.XYZ[3*nbReg : 3*nbReg+3])
 
-				// simulate movement for deltaTime seconds
-				distanceBefore := vectors.Dist3(currentPos, neighborPos)
+				// Analytical relative convergence velocity along the boundary normal:
+				// positive when the two plates push toward each other, negative when diverging.
+				dir := vectors.Sub3(neighborPos, currentPos).Normalize()
+				relVel := vectors.Sub3(plateVectors[regPlate[currentReg]], plateVectors[regPlate[nbReg]])
+				compression := vectors.Dot3(relVel, dir)
 
-				plateVec := plateVectors[regPlate[currentReg]].Mul(deltaTime)
-				a := vectors.Add3(currentPos, plateVec)
-
-				plateVecNeighbor := plateVectors[regPlate[nbReg]].Mul(deltaTime)
-				b := vectors.Add3(neighborPos, plateVecNeighbor)
-
-				distanceAfter := vectors.Dist3(a, b)
-
-				// how much closer did these regions get to each other?
-				compression := distanceBefore - distanceAfter
-
-				// Sum up the compression for this region.
-				// NOTE: Note sure if this actually makes sense.
 				compressionReg[nbReg] += compression
 
-				// keep track of the adjacent region that gets closest.
-				// NOTE: changed from compression < bestCompression
 				if (compression > bestCompression) == useLargestCompression {
 					bestReg = nbReg
 					bestCompression = compression
@@ -291,9 +546,8 @@ func (m *Geo) findCollisions() ([]int, []int, []int, map[int]float64) {
 
 		compressionReg[currentReg] = bestCompression
 
-		// at this point, bestCompression tells us how much closer
-		// we are getting to the region that's pushing into us the most.
-		collided := bestCompression > collisionThreshold*deltaTime
+		// bestCompression is the dimensionless relative convergence speed in [-2, +2].
+		collided := bestCompression > collisionThreshold
 
 		enablePlateCheck := true
 		if enablePlateCheck {
@@ -334,71 +588,90 @@ func (m *Geo) findCollisions() ([]int, []int, []int, map[int]float64) {
 	return mountainRegs, coastlineRegs, oceanRegs, compressionReg
 }
 
-// PropagateCompression propagates the compression values from the seed regions
-// to all other regions.
+// PropagateCompression propagates plate boundary compression values across the
+// sphere using deterministic physical-distance Dijkstra with exponential decay
+// (~900 km e-folding length), making tectonic stress fields resolution-independent.
 func (m *BaseObject) PropagateCompression(compression map[int]float64) []float64 {
-	// Get the min and max compression value so that we can
-	// normalize the compression value, also we need to copy
-	// the compression values into a slice so that we can
-	// modify them and queue them up.
-	cmp := make([]float64, m.SphereMesh.NumRegions)
-	var cmpSeeds []int
-	for r, comp := range compression {
-		cmp[r] = comp
+	numRegions := m.SphereMesh.NumRegions
+	xyz := m.XYZ
+	cmp := make([]float64, numRegions)
+	if len(compression) == 0 {
+		return cmp
+	}
+
+	// Normalize boundary seed compression values to [-1, 1].
+	var minSeed, maxSeed float64
+	for _, c := range compression {
+		if c < minSeed {
+			minSeed = c
+		}
+		if c > maxSeed {
+			maxSeed = c
+		}
+	}
+
+	dist := make([]float64, numRegions)
+	seedVal := make([]float64, numRegions)
+	inf := math.Inf(1)
+	for i := range dist {
+		dist[i] = inf
+	}
+
+	cmpSeeds := make([]int, 0, len(compression))
+	for r := range compression {
 		cmpSeeds = append(cmpSeeds, r)
 	}
 	sort.Ints(cmpSeeds)
 
-	// Queue up the seed regions, shuffle them so that we don't
-	// always start with the same regions.
-	queue := list.New()
+	pq := make(AscPriorityQueue, 0, len(cmpSeeds)*2)
 	for _, r := range cmpSeeds {
-		queue.PushBack(r)
-	}
-
-	// Normalize the compression values.
-	minComp, maxComp := utils.MinMax(cmp)
-	for r := range cmp {
-		if cmp[r] > 0 {
-			cmp[r] /= maxComp
-		} else if cmp[r] < 0 {
-			cmp[r] /= math.Abs(minComp)
+		v := compression[r]
+		if v > 0 && maxSeed > 0 {
+			v /= maxSeed
+		} else if v < 0 && minSeed < 0 {
+			v /= math.Abs(minSeed)
 		}
+		dist[r] = 0
+		seedVal[r] = v
+		pq = append(pq, &QueueEntry{
+			Destination: r,
+			Score:       0,
+		})
 	}
+	heap.Init(&pq)
 
-	// Propagate the compression values.
-	outRegs := make([]int, 0, 6)
-	for queue.Len() > 0 {
-		currentReg := queue.Remove(queue.Front()).(int)
-		currentComp := cmp[currentReg]
-		for _, nbReg := range m.SphereMesh.R_circulate_r(outRegs, currentReg) {
-			// The compression value diminishes over distance.
-			// This should be using the inverse square law, but
-			// we use a linear function instead.
-			distToNb := 1 + m.GetDistance(currentReg, nbReg)
-			nbComp := currentComp / distToNb
-			if cmp[nbReg] == 0 {
-				cmp[nbReg] = nbComp
-				queue.PushBack(nbReg)
-			} else {
-				// Average the compression values.
-				// NOTE: I know this is not great, but it works.
-				// ... otherwise we get real bad artifacts.
-				cmp[nbReg] = (cmp[nbReg] + nbComp) / 2
+	outRegs := make([]int, 0, 8)
+	for pq.Len() > 0 {
+		item := heap.Pop(&pq).(*QueueEntry)
+		cur := item.Destination
+		curDist := item.Score
+		if curDist > dist[cur] {
+			continue
+		}
+		cx, cy, cz := xyz[3*cur], xyz[3*cur+1], xyz[3*cur+2]
+		for _, nb := range m.SphereMesh.R_circulate_r(outRegs, cur) {
+			dx := xyz[3*nb] - cx
+			dy := xyz[3*nb+1] - cy
+			dz := xyz[3*nb+2] - cz
+			nd := curDist + math.Sqrt(dx*dx+dy*dy+dz*dz)
+			if nd < dist[nb] {
+				dist[nb] = nd
+				seedVal[nb] = seedVal[cur]
+				heap.Push(&pq, &QueueEntry{
+					Destination: nb,
+					Score:       nd,
+				})
 			}
 		}
 	}
 
-	// Normalize the compression values.
-	minComp, maxComp = utils.MinMax(cmp)
-	for r := range cmp {
-		if cmp[r] > 0 {
-			cmp[r] /= maxComp
-		} else if cmp[r] < 0 {
-			cmp[r] /= math.Abs(minComp)
+	// Exponential decay over physical angular distance (~0.14 rad ≈ 890 km).
+	const decayRad = 0.14
+	for r := 0; r < numRegions; r++ {
+		if !math.IsInf(dist[r], 1) {
+			v := seedVal[r] * math.Exp(-dist[r]/decayRad)
+			cmp[r] = v * math.Abs(v)
 		}
-		// Apply a square falloff to the compression values.
-		cmp[r] *= math.Abs(cmp[r])
 	}
 	return cmp
 }
@@ -416,21 +689,411 @@ func (m *Geo) assignRegionElevation() {
 		return m.RegionCompression[m.Mountain_r[i]] > m.RegionCompression[m.Mountain_r[j]]
 	})
 
-	// Take note of all mountains.
-	// Since they are sorted by compression, we can use the first m.NumVolcanoes
-	// as volcanoes.
-	var gotVolcanoes int
+	// Take note of all mountains and place volcanoes spaced across highest-compression
+	// subduction/collision zones (at least ~0.12 rad ≈ 760 km apart so volcanoes
+	// don't clump onto adjacent cells at high mesh resolutions).
+	var volcCoords [][3]float64
+	const minVolcDist2 = 0.12 * 0.12
 	for _, r := range m.Mountain_r {
 		m.RegionIsMountain[r] = true
-		if gotVolcanoes < m.NumVolcanoes {
-			m.RegionIsVolcano[r] = true
-			gotVolcanoes++
+		if len(volcCoords) < m.NumVolcanoes {
+			x, y, z := m.XYZ[3*r], m.XYZ[3*r+1], m.XYZ[3*r+2]
+			tooClose := false
+			for _, vc := range volcCoords {
+				dx, dy, dz := x-vc[0], y-vc[1], z-vc[2]
+				if dx*dx+dy*dy+dz*dz < minVolcDist2 {
+					tooClose = true
+					break
+				}
+			}
+			if !tooClose {
+				m.RegionIsVolcano[r] = true
+				volcCoords = append(volcCoords, [3]float64{x, y, z})
+			}
 		}
 	}
 
-	// Distance field generation.
-	// I do not quite know how that works, but it is based on:
-	// See: https://www.redblobgames.com/x/1728-elevation-control/
+	// Propagate the compression values.
+	m.Compression = m.PropagateCompression(m.RegionCompression)
+
+	if m.GeoConfig.UseLegacyPlateGrowth {
+		m.assignRegionElevationLegacy()
+		return
+	}
+
+	m.assignRegionElevationTectonic()
+}
+
+// evalRidged3 evaluates a 3D ridged multifractal noise in [0, 1] for sharp
+// tectonic mountain crests, valleys, and passes.
+func evalRidged3(n *noise.Noise, x, y, z float64) float64 {
+	var sum, weight, norm float64
+	weight = 1.0
+	amp := 1.0
+	freq := 1.0
+	for oct := 0; oct < n.Octaves; oct++ {
+		v := 1.0 - math.Abs(n.OS.Eval3(x*freq, y*freq, z*freq))
+		v *= v
+		v *= weight
+		weight = math.Max(0.25, math.Min(1.0, v*1.8))
+		sum += v * amp
+		norm += amp
+		amp *= n.Persistence
+		freq *= 2.05
+	}
+	if norm == 0 {
+		return 0
+	}
+	return sum / norm
+}
+
+// propagateWeightedField runs a deterministic physical-distance Dijkstra from
+// seedStrengths (region -> strength) returning both shortest angular distance
+// (radians) and the originating seed strength at every region.
+// If seedInitDist is non-nil, each seed starts at seedInitDist[r] (e.g., half the
+// cross-boundary edge length) so distances from plate boundaries stay unbiased
+// across mesh resolutions.
+func (m *BaseObject) propagateWeightedField(seedStrengths map[int]float64, seedInitDist map[int]float64) (dist []float64, strength []float64) {
+	numRegions := m.SphereMesh.NumRegions
+	xyz := m.XYZ
+	inf := math.Inf(1)
+	dist = make([]float64, numRegions)
+	strength = make([]float64, numRegions)
+	for i := range dist {
+		dist[i] = inf
+	}
+	if len(seedStrengths) == 0 {
+		return dist, strength
+	}
+
+	seeds := make([]int, 0, len(seedStrengths))
+	for r := range seedStrengths {
+		seeds = append(seeds, r)
+	}
+	sort.Ints(seeds)
+
+	pq := make(AscPriorityQueue, 0, len(seeds)*2)
+	for _, r := range seeds {
+		d0 := 0.0
+		if seedInitDist != nil {
+			d0 = seedInitDist[r]
+		}
+		dist[r] = d0
+		strength[r] = seedStrengths[r]
+		pq = append(pq, &QueueEntry{Destination: r, Score: d0})
+	}
+	heap.Init(&pq)
+
+	outRegs := make([]int, 0, 8)
+	for pq.Len() > 0 {
+		item := heap.Pop(&pq).(*QueueEntry)
+		cur := item.Destination
+		curDist := item.Score
+		if curDist > dist[cur] {
+			continue
+		}
+		cx, cy, cz := xyz[3*cur], xyz[3*cur+1], xyz[3*cur+2]
+		for _, nb := range m.SphereMesh.R_circulate_r(outRegs, cur) {
+			dx := xyz[3*nb] - cx
+			dy := xyz[3*nb+1] - cy
+			dz := xyz[3*nb+2] - cz
+			nd := curDist + math.Sqrt(dx*dx+dy*dy+dz*dz)
+			if nd < dist[nb] {
+				dist[nb] = nd
+				strength[nb] = strength[cur]
+				heap.Push(&pq, &QueueEntry{Destination: nb, Score: nd})
+			}
+		}
+	}
+	return dist, strength
+}
+
+// assignRegionElevationTectonic builds organic, resolution-invariant planetary
+// topography from physical tectonic boundary features + additive multi-scale 3D
+// fractal coastline sculpting:
+//   - Smooth continental shelves across continent–ocean margins
+//   - Ridged multifractal mountain chains & plateaus along convergent land zones
+//   - Deep subduction trenches + noise-broken volcanic island arcs on ocean collisions
+//   - Submerged mid-ocean ridges & continental rift valleys on divergent seams
+//   - Additive 3D fBm coastline carving (peninsulas, bays, inland seas, archipelagos)
+func (m *Geo) assignRegionElevationTectonic() {
+	numRegions := m.SphereMesh.NumRegions
+	xyz := m.XYZ
+	regPlate := m.RegionToPlate
+	plateIsOcean := m.PlateIsOcean
+	plateVecs := m.PlateToVector
+
+	// 1. Classify physical plate boundary segments by crust types and relative velocity.
+	//    Initialize each boundary seed at half the cross-boundary edge length (distance
+	//    from cell center to the Voronoi plate seam) so physical distances stay strictly
+	//    unbiased across 10k..400k+ meshes.
+	marginSeeds := make(map[int]float64)     // Ocean-continent passive/active margins
+	boundaryOffset := make(map[int]float64)  // Half-edge distance to plate seam
+	landConvSeeds := make(map[int]float64)   // Mountain belts (continent-continent & ocean-continent)
+	trenchSeeds := make(map[int]float64)     // Oceanic subduction trenches
+	islandArcSeeds := make(map[int]float64)  // Ocean-ocean volcanic island arcs
+	oceanRidgeSeeds := make(map[int]float64) // Submerged mid-ocean spreading ridges
+	landRiftSeeds := make(map[int]float64)   // Continental rift valleys
+
+	outRegs := make([]int, 0, 8)
+	for r := 0; r < numRegions; r++ {
+		pA := regPlate[r]
+		oceanA := plateIsOcean[pA]
+		nbs := m.SphereMesh.R_circulate_r(outRegs, r)
+		var maxConv, minConv float64
+		var hasDiffPlate, hasOceanLandMargin, convWithLand, convWithOcean, divWithLand, divWithOcean bool
+		minBoundaryHalfDist := math.Inf(1)
+
+		posA := various.ConvToVec3(xyz[3*r : 3*r+3])
+		for _, nb := range nbs {
+			pB := regPlate[nb]
+			if pA == pB {
+				continue
+			}
+			hasDiffPlate = true
+			oceanB := plateIsOcean[pB]
+			if oceanA != oceanB {
+				hasOceanLandMargin = true
+			}
+			posB := various.ConvToVec3(xyz[3*nb : 3*nb+3])
+			diff := vectors.Sub3(posB, posA)
+			edgeLen := diff.Len()
+			if 0.5*edgeLen < minBoundaryHalfDist {
+				minBoundaryHalfDist = 0.5 * edgeLen
+			}
+			dir := diff.Normalize()
+			if m.plateField != nil {
+				if anaDir, ok := m.plateField.boundaryNormal(posA, pA, pB); ok {
+					dir = anaDir
+				}
+			}
+			comp := vectors.Dot3(vectors.Sub3(plateVecs[pA], plateVecs[pB]), dir)
+			if comp > maxConv {
+				maxConv = comp
+			}
+			if comp < minConv {
+				minConv = comp
+			}
+			if comp > 0.30 {
+				if oceanB {
+					convWithOcean = true
+				} else {
+					convWithLand = true
+				}
+			}
+			if comp < -0.30 {
+				if oceanB {
+					divWithOcean = true
+				} else {
+					divWithLand = true
+				}
+			}
+		}
+		if !hasDiffPlate {
+			continue
+		}
+		if !math.IsInf(minBoundaryHalfDist, 1) {
+			boundaryOffset[r] = minBoundaryHalfDist
+		}
+		if hasOceanLandMargin {
+			marginSeeds[r] = 1.0
+		}
+
+		// Convergent boundary classification.
+		if maxConv > 0.30 {
+			normStr := math.Min(1.0, (maxConv-0.25)/1.15)
+			if !oceanA {
+				// Continent-continent (Himalayan) is taller/broader than ocean-continent (Andean).
+				if convWithLand {
+					landConvSeeds[r] = normStr
+				} else if convWithOcean {
+					landConvSeeds[r] = 0.75 * normStr
+				}
+			} else {
+				// Oceanic subduction trench alongside any convergent oceanic margin.
+				trenchSeeds[r] = normStr
+				// Ocean-ocean collision forms volcanic island arcs on the higher plate ID side.
+				if convWithOcean && !convWithLand {
+					islandArcSeeds[r] = normStr
+				}
+			}
+		}
+
+		// Divergent boundary classification.
+		if minConv < -0.30 {
+			normStr := math.Min(1.0, (-minConv-0.25)/1.15)
+			if oceanA && divWithOcean {
+				oceanRidgeSeeds[r] = normStr
+			} else if !oceanA && divWithLand {
+				landRiftSeeds[r] = normStr
+			}
+		}
+	}
+
+	// 2. Compute deterministic, unbiased physical-distance fields (in radians) from each boundary class.
+	distMargin, _ := m.propagateWeightedField(marginSeeds, boundaryOffset)
+	distMtn, strMtn := m.propagateWeightedField(landConvSeeds, boundaryOffset)
+	distTrench, strTrench := m.propagateWeightedField(trenchSeeds, boundaryOffset)
+	distArc, strArc := m.propagateWeightedField(islandArcSeeds, boundaryOffset)
+	distRidge, strRidge := m.propagateWeightedField(oceanRidgeSeeds, boundaryOffset)
+	distRift, strRift := m.propagateWeightedField(landRiftSeeds, boundaryOffset)
+
+	// 3. Multi-scale 3D noise generators (evaluated strictly on unit sphere xyz).
+	//    Octave frequencies stay below the 40k Nyquist limit (~28) so coastlines
+	//    carve rich bays, peninsulas, and archipelagos without aliasing across resolutions.
+	macroNoise := noise.NewNoise(3, 0.52, m.Seed+101)
+	mesoNoise := noise.NewNoise(3, 0.52, m.Seed+202)
+	fineNoise := noise.NewNoise(2, 0.50, m.Seed+303)
+	ridgedNoise := noise.NewNoise(4, 0.52, m.Seed+404)
+	arcNoise := noise.NewNoise(3, 0.55, m.Seed+505)
+
+	elevs := make([]float64, numRegions)
+	various.KickOffChunkWorkers(numRegions, func(start, end int) {
+		for r := start; r < end; r++ {
+			px, py, pz := xyz[3*r], xyz[3*r+1], xyz[3*r+2]
+			isOcean := plateIsOcean[regPlate[r]]
+
+			// A. Smooth crustal base & broad passive continental shelves (~800 km transition)
+			//    so fractal coastline noise carves realistic bays, peninsulas, and archipelagos.
+			dm := distMargin[r]
+			if math.IsInf(dm, 1) {
+				dm = 1.0
+			}
+			var h float64
+			if isOcean {
+				h = -0.04 - 0.46*math.Tanh(dm/0.13)
+			} else {
+				h = 0.03 + 0.25*math.Tanh(dm/0.12)
+			}
+
+			// B. Folded mountain ranges & high plateaus (ridged multifractal noise).
+			if !isOcean && !math.IsInf(distMtn[r], 1) {
+				d := distMtn[r]
+				if d < 0.36 {
+					ridge := evalRidged3(ridgedNoise, px*5.2, py*5.2, pz*5.2)
+					oro := strMtn[r] * (0.64*math.Exp(-d/0.055) + 0.22*math.Exp(-d/0.115))
+					h += oro * (0.35 + 0.95*ridge)
+				}
+			}
+
+			// C. Deep oceanic subduction trenches & discrete volcanic island arcs.
+			if isOcean && !math.IsInf(distTrench[r], 1) && distTrench[r] < 0.14 {
+				d := distTrench[r]
+				h -= 0.34 * strTrench[r] * math.Exp(-(d*d)/(0.024*0.024))
+			}
+			if isOcean && !math.IsInf(distArc[r], 1) && distArc[r] < 0.12 {
+				d := distArc[r]
+				// Offset island arc slightly (~200 km) behind the trench and break into
+				// discrete islands via high-frequency 3D noise (like Japan / Aleutians).
+				dArc := d - 0.032
+				arcEnv := strArc[r] * math.Exp(-(dArc*dArc)/(0.022*0.022))
+				nArc := arcNoise.Eval3(px*11.0, py*11.0, pz*11.0) // [-1, 1]
+				if nArc > 0.08 {
+					t := math.Min(1.0, (nArc-0.08)/0.50)
+					h += 0.72 * arcEnv * t * t
+				}
+			}
+
+			// D. Divergent features: submerged mid-ocean ridges & continental rift valleys.
+			if isOcean && !math.IsInf(distRidge[r], 1) && distRidge[r] < 0.20 {
+				d := distRidge[r]
+				nRidge := 0.75 + 0.5*fineNoise.Eval3(px*9.0, py*9.0, pz*9.0)
+				h += 0.20 * strRidge[r] * math.Exp(-d/0.048) * nRidge
+			}
+			if !isOcean && !math.IsInf(distRift[r], 1) && distRift[r] < 0.18 {
+				d := distRift[r]
+				// Carve central rift valley (~200 km) with modest uplifted rift shoulders.
+				h -= 0.28 * strRift[r] * math.Exp(-(d*d)/(0.028*0.028))
+				dShoulder := d - 0.055
+				h += 0.08 * strRift[r] * math.Exp(-(dShoulder*dShoulder)/(0.030*0.030))
+			}
+
+			// E. Additive multi-scale 3D fractal coastline & terrain sculpting:
+			//    domain-warped fBm moves the elev=0 shoreline organically to form jagged
+			//    peninsulas, bays, fjords, inland seas, and coastal archipelagos.
+			nMacro := macroNoise.Eval3(px*2.2, py*2.2, pz*2.2)
+			wShift := 0.22 * nMacro
+			nMeso := mesoNoise.Eval3(px*5.2+wShift, py*5.2-wShift, pz*5.2+wShift)
+			nFine := fineNoise.Eval3(px*11.5, py*11.5, pz*11.5)
+
+			// Strongest fractal carving near continental margins/shelves, gentler on deep abyssal plains.
+			coastFactor := 1.0
+			if isOcean && dm > 0.18 {
+				coastFactor = 0.55
+			}
+			h += coastFactor * (0.40*nMacro + 0.24*nMeso + 0.08*nFine)
+
+			elevs[r] = h
+		}
+	})
+
+	// 4. Calibrate sea level to a resolution-invariant ocean quantile derived from
+	//    OceanPlatesFraction (0.50 -> ~58% ocean, 0.65 -> ~68% ocean like Earth).
+	targetOcean := 0.58 + 0.67*(m.GeoConfig.OceanPlatesFraction-0.50)
+	if targetOcean < 0.30 {
+		targetOcean = 0.30
+	} else if targetOcean > 0.85 {
+		targetOcean = 0.85
+	}
+	sorted := make([]float64, numRegions)
+	copy(sorted, elevs)
+	sort.Float64s(sorted)
+	qIdx := int(targetOcean * float64(numRegions-1))
+	seaLevel := sorted[qIdx]
+	for r := range elevs {
+		elevs[r] -= seaLevel
+	}
+
+	// 5. Normalize to [-1, 1] and apply realistic hypsometric curve on land so broad
+	//    lowland plains and dramatic mountain peaks both read cleanly.
+	if m.GeoConfig.NormalizeElevation {
+		minE, maxE := utils.MinMax(elevs)
+		for r := range elevs {
+			if elevs[r] < 0 && minE < 0 {
+				elevs[r] /= math.Abs(minE)
+			} else if elevs[r] > 0 && maxE > 0 {
+				elevs[r] /= maxE
+			}
+		}
+	}
+	if m.GeoConfig.TectonicFalloff {
+		// Earth-like hypsometry anchored by the resolution-invariant land median:
+		// ~50% of land lies on habitable lowland plains (<= 0.085 normalized, ~750m)
+		// while folded mountain chains soar to 1.0 (~8800m), even on seeds without an
+		// extreme continent-continent Himalayan collision peak.
+		landVals := make([]float64, 0, numRegions/2)
+		for _, e := range elevs {
+			if e > 0 {
+				landVals = append(landVals, e)
+			}
+		}
+		hypsoExp := 2.15
+		if len(landVals) > 0 {
+			sort.Float64s(landVals)
+			med := landVals[len(landVals)/2]
+			if med > 0.05 && med < 0.95 {
+				targetExp := math.Log(0.068) / math.Log(med)
+				if targetExp > hypsoExp {
+					hypsoExp = targetExp
+				}
+				if hypsoExp > 4.0 {
+					hypsoExp = 4.0
+				}
+			}
+		}
+		for r := range elevs {
+			if elevs[r] > 0 {
+				elevs[r] = math.Pow(elevs[r], hypsoExp)
+			}
+		}
+	}
+
+	m.Elevation.SetValues(elevs)
+}
+
+// assignRegionElevationLegacy preserves the original harmonic-distance elevation
+// formula when GeoConfig.UseLegacyPlateGrowth is enabled.
+func (m *Geo) assignRegionElevationLegacy() {
 	stopReg := make(map[int]bool)
 	for _, r := range m.Mountain_r {
 		stopReg[r] = true
@@ -442,80 +1105,39 @@ func (m *Geo) assignRegionElevation() {
 		stopReg[r] = true
 	}
 
-	// Calculate distance fields.
-	// Graph distance from mountains (stops at ocean regions).
-	rDistanceA := m.AssignDistanceField(m.Mountain_r, convToMap(m.Ocean_r))
-	// Graph distance from ocean (stops at coastline regions).
-	rDistanceB := m.AssignDistanceField(m.Ocean_r, convToMap(m.Coastline_r))
-	// Graph distance from coastline (stops at all other regions).
-	rDistanceC := m.AssignDistanceField(m.Coastline_r, stopReg)
+	rDistanceA := m.AssignPhysicalDistanceField(m.Mountain_r, convToMap(m.Ocean_r))
+	rDistanceB := m.AssignPhysicalDistanceField(m.Ocean_r, convToMap(m.Coastline_r))
+	rDistanceC := m.AssignPhysicalDistanceField(m.Coastline_r, stopReg)
 
-	// Propagate the compression values.
-	m.Compression = m.PropagateCompression(m.RegionCompression)
-
-	// This code below calculates the height of a given region based on a linear
-	// interpolation of the three distance values above.
-	//
-	// Ideally, we would use some form of noise using the distance to a mountain / faultline
-	// to generate a more natural looking landscape with mountain ridges resulting from the
-	// folding of the plates.
-	//
-	// Since we want a "wave" like appearance, we could use one dimensional noise based on the
-	// distance to the faultline with some variation for a more natural look.
-	const epsilon = 1e-7
+	const epsilon = 1e-4
 	r_xyz := m.XYZ
-
-	// Initialize the elevation values.
 	elevs := make([]float64, m.SphereMesh.NumRegions)
-
-	// Exponent for interpolation.
-	// n = 1 is a linear interpolation
-	// n = 2 is a square interpolation
-	// n = 0.5 is a square root interpolation
-	na := 1.0
-	nb := 1.0
-	nc := 1.0
 	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		a := math.Pow(rDistanceA[r], na) + epsilon // Distance from mountains
-		b := math.Pow(rDistanceB[r], nb) + epsilon // Distance from oceans
-		c := math.Pow(rDistanceC[r], nc) + epsilon // Distance from coastline
+		a := rDistanceA[r] + epsilon
+		b := rDistanceB[r] + epsilon
+		c := rDistanceC[r] + epsilon
 		if m.PlateIsOcean[m.RegionToPlate[r]] {
-			// Ocean plates are slightly lower than other plates.
 			elevs[r] = -0.1
 		}
 		if math.IsInf(rDistanceA[r], 0) && math.IsInf(rDistanceB[r], 0) {
-			// If the distance from mountains and oceans is unset (infinity),
-			// we increase the elevation by 0.1 since we wouldn't be able to
-			// calculate the harmonic mean.
 			elevs[r] += 0.1
 		} else {
-			// The height is calculated as weighted harmonic mean of the
-			// three distance values.
 			f := (1/a - 1/b) / (1/a + 1/b + 1/c)
-
-			// Average with plate compression to get some
-			// variation in the landscape.
 			f = (f + m.Compression[r]) * 0.5
-
-			// Apply a square falloff to the elevaltion values.
-			// f *= math.Abs(f)
 			elevs[r] += f
 		}
 	}
 
-	// Apply noise to the elevation values.
 	if m.GeoConfig.MultiplyNoise {
 		for r := 0; r < m.SphereMesh.NumRegions; r++ {
 			elevs[r] *= m.noise.Eval3(r_xyz[3*r], r_xyz[3*r+1], r_xyz[3*r+2])
 		}
 	} else {
 		for r := 0; r < m.SphereMesh.NumRegions; r++ {
-			elevs[r] += m.noise.Eval3(r_xyz[3*r], r_xyz[3*r+1], r_xyz[3*r+2])*2 - 1 // Noise from -1.0 to 1.0
+			elevs[r] += m.noise.Eval3(r_xyz[3*r], r_xyz[3*r+1], r_xyz[3*r+2])*2 - 1
 		}
 	}
 
-	// Normalize the elevation values to the range -1.0 - 1.0
-	// TODO: Protect against division by zero.
 	if m.GeoConfig.NormalizeElevation {
 		minElevation, maxElevation := utils.MinMax(elevs)
 		for r := 0; r < m.SphereMesh.NumRegions; r++ {
@@ -527,7 +1149,6 @@ func (m *Geo) assignRegionElevation() {
 		}
 	}
 
-	// Apply a square falloff to the elevation values above sea level.
 	if m.GeoConfig.TectonicFalloff {
 		for r := range elevs {
 			if elevs[r] > 0 {
@@ -536,7 +1157,6 @@ func (m *Geo) assignRegionElevation() {
 		}
 	}
 
-	// Take a note that the elevation has been changed.
 	m.Elevation.SetValues(elevs)
 }
 

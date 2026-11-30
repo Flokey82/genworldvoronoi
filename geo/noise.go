@@ -8,13 +8,15 @@ func (m *Geo) fbmNoiseCustom(octaves int, persistence, mx, my, mz, dx, dy, dz fl
 		var sum, sumOfAmplitudes float64
 		amplitude := 1.0
 		for octave := 0; octave < octaves; octave++ {
-			frequency := 1 << octave
-			fFreq := float64(frequency)
-			sum += amplitude * m.noise.OS.Eval3(nx*fFreq, ny*fFreq, nz*fFreq) * float64(octave)
-			sumOfAmplitudes += amplitude * float64(octave)
+			fFreq := float64(int(1) << octave)
+			sum += amplitude * m.noise.OS.Eval3(nx*fFreq, ny*fFreq, nz*fFreq)
+			sumOfAmplitudes += amplitude
 			amplitude *= persistence
 		}
-		return (sum / sumOfAmplitudes)
+		if sumOfAmplitudes == 0 {
+			return 0
+		}
+		return sum / sumOfAmplitudes
 	}
 }
 

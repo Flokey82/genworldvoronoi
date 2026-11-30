@@ -11,6 +11,7 @@ type GeoConfig struct {
 	NormalizeElevation      bool    // Normalize elevation to 0-1 range
 	MultiplyNoise           bool    // Multiply noise instead of adding
 	Jitter                  float64 // Jitter factor (randomness in point distribution)
+	UseLegacyPlateGrowth    bool    // Use legacy mesh-dependent BFS plate growth instead of resolution-invariant spherical plates
 }
 
 // NewGeoConfig returns a new config for geography / geology / climate generation.

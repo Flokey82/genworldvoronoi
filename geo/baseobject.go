@@ -49,10 +49,16 @@ type BaseObject struct {
 	RegionIsWaterfall map[int]bool           // Point / region is a waterfall
 
 	// Temperature related stuff
-	OceanTemperature []float64   // Ocean temperatures (yearly average)
-	AirTemperature   []float64   // Air temperatures (yearly average)
-	BiomeRegions     []int       // Point / region mapping of regions with the same biome
-	BiomeRegionSize  map[int]int // Biome region ID to size mapping
+	OceanTemperature  []float64   // Ocean temperatures (yearly average, °C)
+	AirTemperature    []float64   // Air temperatures (yearly average, °C)
+	TempAnomaly       []float64   // Ocean-current & maritime temperature anomaly (°C)
+	BiomeRegions      []int       // Point / region mapping of regions with the same biome
+	BiomeRegionSize   map[int]int // Biome region ID to size mapping
+
+	// Cloud cover, sunlight, and dynamic weather state
+	CloudCover        []float64 // Annual mean cloud cover in [0, 1]
+	EffectiveSunlight []float64 // Cloud-modulated annual insolation in [0, 1]
+	Weather           *WeatherState
 
 	// Triangle stuff (purely derived from regions)
 	TriElevation []float64 // Triangle elevation
@@ -81,6 +87,9 @@ func newBaseObject(seed int64, mesh *spheremesh.SphereMesh) *BaseObject {
 		Waterpool:         make([]float64, mesh.NumRegions),
 		OceanTemperature:  make([]float64, mesh.NumRegions),
 		AirTemperature:    make([]float64, mesh.NumRegions),
+		TempAnomaly:       make([]float64, mesh.NumRegions),
+		CloudCover:        make([]float64, mesh.NumRegions),
+		EffectiveSunlight: make([]float64, mesh.NumRegions),
 		Drainage:          make([]int, mesh.NumRegions),
 		Waterbodies:       make([]int, mesh.NumRegions),
 		WaterbodySize:     make(map[int]int),
@@ -914,12 +923,10 @@ func (m *BaseObject) AssignActualDistanceField(seedRegs []int, stopReg map[int]b
 			}
 		}
 
-		// If we have consumed over 1000000 elements in the queue,
-		// we reset the queue to the remaining elements.
 		if queueOut >= m.NumRegions {
-			n := copy(queue, queue[queueOut:])
+			n := copy(queue, queue[queueOut+1:])
 			queue = queue[:n]
-			queueOut = 0
+			queueOut = -1
 		}
 	}
 	// Log how many times we updated the distance vs the number of regions.
@@ -936,19 +943,13 @@ func (m *BaseObject) AssignActualDistanceField(seedRegs []int, stopReg map[int]b
 func (m *BaseObject) UpdateActualDistanceField(closestSeed []int, regDistance []float64, seedRegs []int, stopReg map[int]bool) ([]int, []float64) {
 	// Seed a local random number generator for thread safety and determinism.
 	r := rand.New(rand.NewSource(m.Seed))
-	queue := make([]int, len(seedRegs), m.NumRegions)
+	queue := make([]int, 0, m.NumRegions)
 
-	// TODO: Also check if a seed point has "disappeared" .If so, we
-	// might need to recompute the distance field for all regions.
-	for i, r := range seedRegs {
-		// Check if the region distance in the current field is not 0,
-		// which means that the region has not been previously used as
-		// a seed region. If the region distance is not 0, we set it
-		// to 0 and add it to the queue.
-		if regDistance[r] != 0 {
-			regDistance[r] = 0
-			closestSeed[r] = r
-			queue[i] = r
+	for _, sr := range seedRegs {
+		if regDistance[sr] != 0 {
+			regDistance[sr] = 0
+			closestSeed[sr] = sr
+			queue = append(queue, sr)
 		}
 	}
 
@@ -979,12 +980,10 @@ func (m *BaseObject) UpdateActualDistanceField(closestSeed []int, regDistance []
 			}
 		}
 
-		// If we have consumed over 1000000 elements in the queue,
-		// we reset the queue to the remaining elements.
 		if queueOut >= m.NumRegions {
-			n := copy(queue, queue[queueOut:])
+			n := copy(queue, queue[queueOut+1:])
 			queue = queue[:n]
-			queueOut = 0
+			queueOut = -1
 		}
 	}
 
@@ -996,6 +995,63 @@ func (m *BaseObject) UpdateActualDistanceField(closestSeed []int, regDistance []
 
 // AssignDistanceField calculates the graph distance from any point in seedRegs to all other points, but
 // don't go past any point in stopReg.
+// AssignPhysicalDistanceField computes deterministic shortest-path physical distances
+// (in unit-sphere radians) from seedRegs across the Voronoi mesh using Dijkstra's
+// algorithm, stopping expansion at any region present in stopReg. Unlike hop-count
+// BFS, distances are resolution-independent across mesh densities (10k..400k+).
+func (m *BaseObject) AssignPhysicalDistanceField(seedRegs []int, stopReg map[int]bool) []float64 {
+	inf := math.Inf(1)
+	mesh := m.SphereMesh
+	numRegions := mesh.NumRegions
+	xyz := m.XYZ
+
+	regDistance := make([]float64, numRegions)
+	for i := range regDistance {
+		regDistance[i] = inf
+	}
+
+	pq := make(AscPriorityQueue, 0, len(seedRegs)*2)
+	for _, sr := range seedRegs {
+		if regDistance[sr] == 0 {
+			continue
+		}
+		regDistance[sr] = 0
+		pq = append(pq, &QueueEntry{
+			Destination: sr,
+			Score:       0,
+		})
+	}
+	heap.Init(&pq)
+
+	outRegs := make([]int, 0, 8)
+	for pq.Len() > 0 {
+		item := heap.Pop(&pq).(*QueueEntry)
+		cur := item.Destination
+		curDist := item.Score
+		if curDist > regDistance[cur] {
+			continue
+		}
+		cx, cy, cz := xyz[3*cur], xyz[3*cur+1], xyz[3*cur+2]
+		for _, nb := range mesh.R_circulate_r(outRegs, cur) {
+			if stopReg[nb] {
+				continue
+			}
+			dx := xyz[3*nb] - cx
+			dy := xyz[3*nb+1] - cy
+			dz := xyz[3*nb+2] - cz
+			nd := curDist + math.Sqrt(dx*dx+dy*dy+dz*dz)
+			if nd < regDistance[nb] {
+				regDistance[nb] = nd
+				heap.Push(&pq, &QueueEntry{
+					Destination: nb,
+					Score:       nd,
+				})
+			}
+		}
+	}
+	return regDistance
+}
+
 func (m *BaseObject) AssignDistanceField(seedRegs []int, stopReg map[int]bool) []float64 {
 	// Seed a local random number generator for thread safety and determinism.
 	r := rand.New(rand.NewSource(m.Seed))
@@ -1039,18 +1095,13 @@ func (m *BaseObject) AssignDistanceField(seedRegs []int, stopReg map[int]bool) [
 			queue = append(queue, nbReg)
 		}
 
-		// If we have consumed over 1000000 elements in the queue,
-		// we reset the queue to the remaining elements.
 		if queueOut >= numRegions {
-			n := copy(queue, queue[queueOut:])
+			n := copy(queue, queue[queueOut+1:])
 			queue = queue[:n]
-			queueOut = 0
+			queueOut = -1
 		}
 	}
 
-	// TODO: possible enhancement: keep track of which seed is closest
-	// to this point, so that we can assign variable mountain/ocean
-	// elevation to each seed instead of them always being +1/-1
 	return regDistance
 }
 
@@ -1060,18 +1111,12 @@ func (m *BaseObject) UpdateDistanceField(regDistance []float64, seedRegs []int, 
 	r := rand.New(rand.NewSource(m.Seed))
 	mesh := m.SphereMesh
 	numRegions := mesh.NumRegions
-	queue := make([]int, len(seedRegs), numRegions)
+	queue := make([]int, 0, numRegions)
 
-	// TODO: Also check if a seed point has "disappeared" .If so, we
-	// might need to recompute the distance field for all regions.
-	for i, r := range seedRegs {
-		// Check if the region distance in the current field is not 0,
-		// which means that the region has not been previously used as
-		// a seed region. If the region distance is not 0, we set it
-		// to 0 and add it to the queue.
-		if regDistance[r] != 0 {
-			regDistance[r] = 0
-			queue[i] = r
+	for _, sr := range seedRegs {
+		if regDistance[sr] != 0 {
+			regDistance[sr] = 0
+			queue = append(queue, sr)
 		}
 	}
 
@@ -1079,33 +1124,23 @@ func (m *BaseObject) UpdateDistanceField(regDistance []float64, seedRegs []int, 
 	outRegs := make([]int, 0, 8)
 
 	// Random search adapted from breadth first search.
-	// TODO: Improve the queue. Currently this is growing unchecked.
 	for queueOut := 0; queueOut < len(queue); queueOut++ {
 		pos := queueOut + r.Intn(len(queue)-queueOut)
 		currentReg := queue[pos]
 		queue[pos] = queue[queueOut]
 		nextRegDistance := regDistance[currentReg] + 1
 		for _, nbReg := range mesh.R_circulate_r(outRegs, currentReg) {
-			// If the distance we expect to find for the neighbor region is
-			// is larger than the current distance, we skip the neighbor
-			// since we have already found a shorter path to a seed region.
 			if regDistance[nbReg] <= nextRegDistance || stopReg[nbReg] {
 				continue
 			}
-
-			// If the current distance value for neighbor_r is unset (-1)
-			// and if neighbor_r is not a "stop region", we set the distance
-			// value to the distance value of current_r, incremented by 1.
 			regDistance[nbReg] = nextRegDistance
 			queue = append(queue, nbReg)
 		}
 
-		// If we have consumed over 1000000 elements in the queue,
-		// we reset the queue to the remaining elements.
 		if queueOut >= numRegions {
-			n := copy(queue, queue[queueOut:])
+			n := copy(queue, queue[queueOut+1:])
 			queue = queue[:n]
-			queueOut = 0
+			queueOut = -1
 		}
 	}
 

@@ -475,6 +475,14 @@ func (m *Geo) placeStones() {
 	stopSea := make(map[int]bool)
 	isBeach := make(map[int]bool)
 
+	var maxAbsComp float64
+	for _, c := range m.RegionCompression {
+		if a := math.Abs(c); a > maxAbsComp {
+			maxAbsComp = a
+		}
+	}
+	faultThreshold := maxAbsComp * 0.25
+
 	out_r := make([]int, 0, 8)
 	for r := 0; r < m.SphereMesh.NumRegions; r++ {
 		if m.RegionIsVolcano[r] {
@@ -483,7 +491,7 @@ func (m *Geo) placeStones() {
 		if m.RegionIsMountain[r] {
 			mountains = append(mountains, r)
 		}
-		if math.Abs(m.RegionCompression[r]) > 0.1 {
+		if faultThreshold > 0 && math.Abs(m.RegionCompression[r]) > faultThreshold {
 			faultlines = append(faultlines, r)
 		}
 		if elevs[r] <= 0.0 {

@@ -33,41 +33,25 @@ func (m *BaseObject) getWaterBodies() []int {
 	}
 
 	out_r := make([]int, 0, 8)
+	queue := make([]int, 0, 1024)
 	for r := range done {
-		// Skip regions that have already been visited or that are non-ocean / above sealevel.
+		// Skip regions that have already been visited or that are non-ocean / above sea level.
 		if done[r] != -1 {
 			continue
 		}
-		// Set the region index (r) as the ID for the new waterbody.
+		// Iterative BFS flood fill to assign waterbody ID r without risking stack overflow.
 		done[r] = r
-
-		// diveDeeper is a recursive function that performs a sort
-		// of flood fill, assigning the current waterbody ID to all
-		// neighboring regions that are ocean regions.
-		//
-		// TODO: Maybe use a queue instead... we might exceed Go's
-		// stack size calling this recursively regardless of how deep
-		// the execution stack might go.
-		var diveDeeper func(out_r []int, rd int)
-		diveDeeper = func(out_r []int, rd int) {
-			out_rc := make([]int, 0, 8)
-			for _, nbs := range m.R_circulate_r(out_r, rd) {
-				// If we have reached land or already visited nbs, skip.
-				if elevs[nbs] > 0 || done[nbs] != -1 {
+		queue = append(queue[:0], r)
+		for head := 0; head < len(queue); head++ {
+			cur := queue[head]
+			for _, nb := range m.R_circulate_r(out_r, cur) {
+				if elevs[nb] > 0 || done[nb] != -1 {
 					continue
 				}
-				// Assign the source region index to nbs.
-				done[nbs] = r
-
-				// Visit neighbors of nbs.
-				diveDeeper(out_rc, nbs)
+				done[nb] = r
+				queue = append(queue, nb)
 			}
 		}
-
-		// Recursively assign the waterbody ID / region index (r)
-		// to all suitable neighbor regions and their neighbors,
-		// and so on.
-		diveDeeper(out_r, r)
 	}
 	return done
 }

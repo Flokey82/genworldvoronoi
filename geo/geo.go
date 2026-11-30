@@ -25,11 +25,11 @@ type Geo struct {
 	RegionToWindVecLocal [][2]float64   // Point / region wind vector (local)
 	RegionToOceanVec     [][2]float64   // Point / region ocean current vector
 	RegionToPlate        []int          // Point / region to plate mapping
-	Ocean_r              []int          // Ocean regions
-	Mountain_r           []int          // Mountain regions
-	Coastline_r          []int          // Coastline regions
-	AvgInsolation        []float64      // Average daily insolation values
-	QuadGeom             *QuadGeometry  // Quad geometry generated from the mesh (?)
+	Ocean_r              []int                // Ocean regions
+	Mountain_r           []int                // Mountain regions
+	Coastline_r          []int                // Coastline regions
+	AvgInsolation        []float64            // Average daily insolation values
+	plateField           *sphericalPlateField // Analytical warped Voronoi plate field for resolution-invariant normals
 }
 
 func NewGeo(seed int64, cfg *GeoConfig) (*Geo, error) {
@@ -50,7 +50,6 @@ func NewGeo(seed int64, cfg *GeoConfig) (*Geo, error) {
 		RegionToWindVec:      make([][2]float64, result.NumRegions),
 		RegionToWindVecLocal: make([][2]float64, result.NumRegions),
 		RegionToOceanVec:     make([][2]float64, result.NumRegions),
-		QuadGeom:             NewQuadGeometry(result.TriangleMesh),
 	}, nil
 }
 
@@ -66,10 +65,37 @@ func (m *Geo) GenerateGeology() {
 	m.assignRegionElevation()
 	log.Println("Done elevation in ", time.Since(start).String())
 
+	m.generatePostElevation()
+}
+
+// GenerateFromElevation overrides the tectonic elevation field with a caller-provided
+// per-region elevation slice and runs the full climate, hydrology, biome, ocean-current,
+// and temperature pipeline. This is useful for validating climate physics on real
+// planetary topographies (such as Earth) or importing custom heightmaps.
+func (m *Geo) GenerateFromElevation(elevs []float64) {
+	m.Elevation.SetValues(elevs)
+	m.generatePostElevation()
+}
+
+func (m *Geo) generatePostElevation() {
+	// Identify ocean and inland lake waterbodies before climate so lake/sea
+	// evaporation scales accurately with waterbody fetch rather than treating
+	// tiny inland basins as open oceans.
+	start := time.Now()
+	m.assignWaterbodies()
+	log.Println("Done waterbodies in ", time.Since(start).String())
+
 	// Calculate wind vectors.
 	start = time.Now()
 	m.assignWindVectors()
 	log.Println("Done wind vectors in ", time.Since(start).String())
+
+	// Solve wind-driven Stommel ocean currents, Sea Surface Temperatures (SST),
+	// and inland marine temperature anomalies BEFORE rainfall, biomes, and cyclones
+	// so warm/cold currents directly drive evaporation, coastal temperatures, and storms.
+	start = time.Now()
+	m.assignOceanCurrents3()
+	log.Println("Done ocean currents & temperatures in ", time.Since(start).String())
 
 	// Assign rainfall, moisture.
 	start = time.Now()
@@ -78,19 +104,10 @@ func (m *Geo) GenerateGeology() {
 	// m.assignFlux()
 	log.Println("Done rainfall in ", time.Since(start).String())
 
-	// Hydrology (based on regions) - EXPERIMENTAL
+	// Hydrology (based on regions)
 	start = time.Now()
-	// m.assignHydrologyWithFlooding()
 	m.assignHydrology()
-	// m.getRivers(9000.1)
-	// m.r_elevation = m.rErode(0.05)
 	log.Println("Done hydrology in ", time.Since(start).String())
-
-	// Now that water is assigned, we can make note of waterbodies.
-	// NOTE: Lake sizes are assigned in assignHydrology etc.
-	start = time.Now()
-	m.assignWaterbodies()
-	log.Println("Done waterbodies in ", time.Since(start).String())
 
 	// Note waterfalls.
 	start = time.Now()
@@ -103,19 +120,9 @@ func (m *Geo) GenerateGeology() {
 	log.Println("Done placing resources in ", time.Since(start).String())
 
 	// Hydrology (based on triangles)
-	// Amit's hydrology code.
 	start = time.Now()
 	m.assignTriValues()
-	// m.assignDownflow()
-	// m.assignFlow()
 	log.Println("Done triangles in ", time.Since(start).String())
-
-	// Quad geometry update.
-	// This is really only useful for rendering the map but we don't
-	// really use this right now.
-	start = time.Now()
-	m.QuadGeom.setMap(m.SphereMesh.TriangleMesh, m)
-	log.Println("Done quadgeom in ", time.Since(start).String())
 
 	// Identify continents / landmasses.
 	start = time.Now()
@@ -129,34 +136,26 @@ func (m *Geo) GenerateGeology() {
 	m.assignBiomeRegions()
 	log.Println("Done biome regions in ", time.Since(start).String())
 
-	// Assign ocean currents.
-	start = time.Now()
-	// m.assignOceanCurrents()
-	m.assignOceanCurrents3()
-	log.Println("Done ocean currents in ", time.Since(start).String())
-
-	// Hacky: Generate temperatures.
-	transportTemp := true
-	start = time.Now()
-	// TODO: Do iterative steps since the water temperature will influence
-	// the air temperature and vice versa.
-	m.initRegionWaterTemperature()
-	m.initRegionAirTemperature()
-	if transportTemp {
-		m.transportRegionWaterTemperature()
-		m.assignRegionAirTemperature()
-	}
-	log.Println("Done temperatures in ", time.Since(start).String())
-
 	// Average daily insolation. (currently with a set day of year)
 	start = time.Now()
 	m.AvgInsolation = m.GetAverageInsolation(90)
 	log.Println("Done insolation in ", time.Since(start).String())
+
+	// Compute climatological cloud cover, cloud-modulated sunlight, and initialize
+	// the dynamic synoptic weather simulation (cyclones, storms, blizzards, droughts).
+	start = time.Now()
+	m.assignCloudCoverAndSunlight()
+	m.initWeather()
+	log.Println("Done weather in ", time.Since(start).String())
 }
 
 func (m *Geo) Tick() {
-	// Advance the calendar.
+	// Advance the calendar and synoptic weather by one day.
 	m.Calendar.Tick()
+	if m.Weather != nil {
+		m.Weather.DayOfYear = m.Calendar.GetDayOfYear()
+		m.TickWeather(1)
+	}
 }
 
 // GetCustomContour returns a countour by tracing the region borders determined
@@ -197,9 +196,14 @@ func (m *Geo) GetVectorSortOrder(vecs [][2]float64, reverse bool) ([]float64, []
 	orderedRegs := make([]int, m.SphereMesh.NumRegions) // sorted regions
 	regSort := make([]float64, m.SphereMesh.NumRegions) // numeric sort order
 	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		lat := (m.LatLon[r][0]) * vecs[r][1] / math.Abs(vecs[r][1])
-		lon := (m.LatLon[r][1]) * vecs[r][0] / math.Abs(vecs[r][0])
-		regSort[r] = (lat + lon)
+		var lat, lon float64
+		if math.Abs(vecs[r][1]) > 1e-12 {
+			lat = m.LatLon[r][0] * vecs[r][1] / math.Abs(vecs[r][1])
+		}
+		if math.Abs(vecs[r][0]) > 1e-12 {
+			lon = m.LatLon[r][1] * vecs[r][0] / math.Abs(vecs[r][0])
+		}
+		regSort[r] = lat + lon
 		orderedRegs[r] = r
 	}
 

@@ -148,7 +148,6 @@ func calculateSunPosition(latitude, longitude, altitude float64, dayOfYear int, 
 	// See: https://gml.noaa.gov/grad/solcalc/solareqns.PDF
 
 	latRad := latitude * math.Pi / 180.0
-	lonRad := longitude * math.Pi / 180.0
 
 	// Calculate the fractional year in radians.
 	// We ignore leap yers for now.
@@ -167,7 +166,7 @@ func calculateSunPosition(latitude, longitude, altitude float64, dayOfYear int, 
 
 	// Next, the true solar time is calculated in the following two equations. First the time offset is
 	// found, in minutes, and then the true solar time, in minutes.
-	timeOffset := eqTime + 4.0*lonRad - 60.0*float64(timeZone)
+	timeOffset := eqTime + 4.0*longitude - 60.0*float64(timeZone)
 
 	// where eqtime is in minutes, longitude is in degrees (positive to the east of the Prime Meridian),
 	// timezone is in hours from UTC (U.S. Mountain Standard Time = –7 hours).
@@ -179,8 +178,13 @@ func calculateSunPosition(latitude, longitude, altitude float64, dayOfYear int, 
 	ha := trueSolarTime/4.0 - 180.0
 	// The solar zenith angle (phi) can then be found from the hour angle (ha), latitude (lat) and solar
 	// declination (decl) using the following equation:
-
-	phi := math.Acos(math.Sin(latRad)*math.Sin(declination) + math.Cos(latRad)*math.Cos(declination)*math.Cos(ha*math.Pi/180.0))
+	cosPhi := math.Sin(latRad)*math.Sin(declination) + math.Cos(latRad)*math.Cos(declination)*math.Cos(ha*math.Pi/180.0)
+	if cosPhi > 1 {
+		cosPhi = 1
+	} else if cosPhi < -1 {
+		cosPhi = -1
+	}
+	phi := math.Acos(cosPhi)
 
 	// The solar elevation angle (theta) can then be found from the solar zenith angle (phi) using the
 	// following equation:
@@ -267,28 +271,18 @@ func (m *Geo) GetAverageInsolation(day int) []float64 {
 			}
 			res[i] = insolation * strength
 
-			// Now optionally sum up the insolation for the given day.
+			// Sum up hourly sunlit fraction across the day (1-hour steps skip night hours fast).
 			if enableHourlyInsolation {
 				var sum int
 				var count int
-				for hour := 0.0; hour < 24; hour += 0.25 {
-					// TODO: The darkness of the shadow would depend on the distance
-					// between the location and the point that blocks the sun.
-
-					// TODO: The normal vector of the terrain and the sun vector
-					// need to be taken into account. If they are not parallel,
-					// the sun intensity is reduced. We could use the dot product
-					// of the two vectors to calculate the intensity.
+				for hour := 0.0; hour < 24.0; hour += 1.0 {
 					if dist := m.GetInsolationShadowDistance(i, day, hour, outTri, outRegs); dist >= 0 {
-						// If the distance is larger than 0, there is something
-						// blocking the sun.
 						sum += int(dist)
 					} else {
 						sum++
 					}
 					count++
 				}
-				// Calculate the average insolation for the given day.
 				res[i] *= float64(sum) / float64(count)
 			} else {
 				// Only calculate the insolation for the given day and hour.

@@ -7,45 +7,56 @@ import (
 	"github.com/Flokey82/go_gens/vectors"
 )
 
-// getGlobalWindVector returns a vector for the global wind at the given latitude.
-// NOTE: This is based on the trade winds on... well, earth.
-// See: https://en.wikipedia.org/wiki/Trade_winds
+// getGlobalWindVector returns a smooth 3-cell planetary wind vector (u=east, v=north)
+// for the given latitude (and longitude for gentle Rossby-wave undulation) modeled
+// on Earth's Hadley (trade winds), Ferrel (westerlies), and Polar cells without
+// sharp 180-degree discontinuities at +/-30° or +/-60°.
 func getGlobalWindVector(lat float64) [2]float64 {
-	// Based on latitude, we calculate the wind vector angle.
-	var degree float64
-	if latAbs := math.Abs(lat); latAbs >= 0 && latAbs <= 30 {
-		// +30° ... 0°, 0° ... -30° -> Primitive Hadley Cell.
-		// In a Hadley cell, we turn the wind vector until we are exactly parallel with the equator once we reach 0° Lat.
-		// TODO: This is probably not perfectly parallel at the equator.
-		change := 90 * latAbs / 30
-		if lat > 0 {
-			degree = 180 + change // Northern hemisphere.
-		} else {
-			degree = 180 - change // Southern hemisphere.
-		}
-	} else if latAbs > 30 && latAbs <= 60 {
-		// +60° ... +30°, -30° ... -60° -> Primitive Mid Latitude Cell.
-		// In a mid latitude cell, we turn the wind vector until we are exactly parallel with the 60° Lat.
-		// TODO: This is probably not a full 90° turn. Fix this
-		change := 90 * (latAbs - 30) / 30
-		if lat > 0 {
-			degree = 90 - change // Northern hemisphere.
-		} else {
-			degree = 270 + change // Southern hemisphere.
-		}
-	} else {
-		// NOTE: This is buggy or at least "not nice".
-		// +90° ... +60°, -60° ... -90° -> Primitive Hadley Cell.
-		// In a polar cell, we turn the wind vector until we are exactly parallel with the equator once we reach 60° Lat.
-		change := 90 * (latAbs - 60) / 30
-		if lat > 0 {
-			degree = 180 + change // Northern hemisphere.
-		} else {
-			degree = 180 - change // Southern hemisphere.
-		}
+	return getGlobalWindVectorAt(lat, 0)
+}
+
+func getGlobalWindVectorAt(lat, lon float64) [2]float64 {
+	// Gentle planetary Rossby-wave shift (+/-4.5°) breaks up ruler-straight
+	// latitude bands across continents while staying continuous across +/-180°.
+	lonRad := various.DegToRad(lon)
+	latShift := 4.5 * math.Sin(3.0*lonRad) * math.Cos(various.DegToRad(lat))
+	effLat := lat + latShift
+	if effLat > 89.9 {
+		effLat = 89.9
+	} else if effLat < -89.9 {
+		effLat = -89.9
 	}
-	rad := various.DegToRad(degree)
-	return [2]float64{math.Cos(rad), math.Sin(rad)}
+
+	absLat := math.Abs(effLat)
+	// Zonal wind u (positive = eastward / westerlies, negative = westward / easterlies).
+	var u float64
+	switch {
+	case absLat <= 30.0:
+		// Trade winds (0°..30°): steady easterlies peaking in the tropics and tapering smoothly to 0 at 30°.
+		u = -math.Cos((absLat / 30.0) * (math.Pi / 2.0))
+	case absLat <= 60.0:
+		// Prevailing westerlies (30°..60°): peak at 45°, smooth 0 at 30° and 60°.
+		u = math.Sin(((absLat - 30.0) / 30.0) * math.Pi)
+	default:
+		// Polar easterlies (60°..90°): peak at 75°, smooth 0 at 60° and 90°.
+		u = -0.75 * math.Sin(((absLat - 60.0) / 30.0) * math.Pi)
+	}
+
+	// Meridional wind v (positive = northward, negative = southward).
+	// -sin(pi * lat / 30°) is equatorward in Hadley (0..30), poleward in Ferrel (30..60),
+	// equatorward in Polar (60..90), and symmetric across hemispheres.
+	v := -0.45 * math.Sin(math.Pi*effLat/30.0)
+
+	// Keep a gentle cellular circulation component near +/-30° and +/-60° so wind
+	// never collapses to an exact zero ring across the globe.
+	if math.Abs(absLat-30.0) < 8.0 {
+		t := 1.0 - math.Abs(absLat-30.0)/8.0
+		// Subtropical gyre drift: weak westward/poleward curl varying with longitude.
+		u += -0.18 * t * math.Cos(2.0*lonRad)
+		v += 0.15 * t * math.Sin(2.0*lonRad)
+	}
+
+	return [2]float64{u, v}
 }
 
 const (
@@ -62,7 +73,7 @@ func (m *Geo) assignWindVectors() {
 	regWindVec := make([][2]float64, m.NumRegions)
 	chunkProcessorWind := func(start, end int) {
 		for r := start; r < end; r++ {
-			regWindVec[r] = getGlobalWindVector(m.LatLon[r][0])
+			regWindVec[r] = getGlobalWindVectorAt(m.LatLon[r][0], m.LatLon[r][1])
 		}
 	}
 
@@ -217,8 +228,8 @@ func (m *Geo) assignWindVectors() {
 		// Adapted from:
 		// https://github.com/FreezeDriedMangos/realistic-planet-generation-and-simulation/blob/main/src/Generate_Weather.js
 		WATER_LEVEL := 0.0
-		TEMPERATURE_INFLUENCE_FACTOR := 0.5
-		ELEVATION_CHANGE_FACTOR := 1.0
+		TEMPERATURE_INFLUENCE_FACTOR := 0.12
+		ELEVATION_CHANGE_FACTOR := 0.6
 		isInit := false
 
 		chunkProcessor = func(start, end int) {
@@ -242,15 +253,19 @@ func (m *Geo) assignWindVectors() {
 				}
 
 				var acc [2]float64
+				rTemp := m.GetRegTemperature(r)
 				for _, nr := range m.SphereMesh.R_circulate_r(outRegs, r) {
-					// Magnitude will be positive if the neighbor is warmer than the current region, which will
-					// result in a wind vector pointing towards the neighbor.
-					magnitude := (m.GetRegTemperature(nr) - m.GetRegTemperature(r))
-					vec := various.SetMagnitude2(m.DirVecFromToRegs(r, nr), magnitude)
+					// Gently deflect wind toward warmer neighbors (thermal lows / valleys),
+					// scaled proportionally to actual temperature difference rather than
+					// forcing a fixed magnitude over flat oceans.
+					diff := m.GetRegTemperature(nr) - rTemp
+					vec := various.Scale2(m.DirVecFromToRegs(r, nr), diff*0.03)
 					acc = various.Add2(vec, acc)
 				}
-				// Add the temperature vector to the wind vector.
-				windDir = various.Add2(windDir, various.SetMagnitude2(acc, TEMPERATURE_INFLUENCE_FACTOR))
+				if accLen := various.Len2(acc); accLen > TEMPERATURE_INFLUENCE_FACTOR {
+					acc = various.SetMagnitude2(acc, TEMPERATURE_INFLUENCE_FACTOR)
+				}
+				windDir = various.Add2(windDir, acc)
 
 				// Scale the wind vector to the wind speed.
 				regWindVecLocal[r] = various.SetMagnitude2(windDir, windSpeed)

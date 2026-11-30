@@ -26,7 +26,7 @@ Loop:
 		// Check if all neighbors are above sea level.
 		lowest := math.Inf(0)
 		for _, nb := range m.R_circulate_r(outRegs, r) {
-			if !m.IsRegBelowOrAtSeaLevelOrPool(r) {
+			if m.IsRegBelowOrAtSeaLevelOrPool(nb) {
 				continue Loop
 			}
 			if m.Elevation.Values[nb] < lowest {
@@ -45,6 +45,7 @@ Loop:
 		// Abort if we have no more sinks or ran out of attempts.
 		if attempts > maxAttempts {
 			m.Elevation.SetValues(m.FillSinks(true))
+			m.assignWaterbodies()
 
 			// Regenerate winds.
 			// m.assignWindVectors()
@@ -68,6 +69,7 @@ Loop:
 
 		// Fill sinks.
 		m.Elevation.SetValues(m.FillSinks(true))
+		m.assignWaterbodies()
 
 		// Regenerate winds.
 		// m.assignWindVectors()

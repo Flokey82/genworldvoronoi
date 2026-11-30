@@ -394,20 +394,22 @@ func (m *Geo) GetRegionProx(r int) RegionProximity {
 }
 
 
-// Fake the lake proximity function.
+// LakeProxFunc reports whether region r is adjacent to a lake or waterbody larger than 5 regions.
 func (m *Geo) LakeProxFunc(r int) bool {
-	for _, nb := range m.R_circulate_r(nil, r) {
-		if m.IsRegLakeOrWaterBody(nb) && m.WaterbodySize[nb] > 5 {
+	out := make([]int, 0, 8)
+	for _, nb := range m.R_circulate_r(out, r) {
+		if m.IsRegLakeOrWaterBody(nb) && m.GetRegLakeOrWaterBodySize(nb) > 5 {
 			return true
 		}
 	}
 	return false
 }
 
-// Fake the ocean proximity function.
+// OceanProxFunc reports whether region r is adjacent to an ocean waterbody larger than 5 regions.
 func (m *Geo) OceanProxFunc(r int) bool {
-	for _, nb := range m.R_circulate_r(nil, r) {
-		if m.Elevation.Values[nb] <= 0 && m.WaterbodySize[nb] > 5 {
+	out := make([]int, 0, 8)
+	for _, nb := range m.R_circulate_r(out, r) {
+		if m.Elevation.Values[nb] <= 0 && m.Waterbodies[nb] >= 0 && m.WaterbodySize[m.Waterbodies[nb]] > 5 {
 			return true
 		}
 	}

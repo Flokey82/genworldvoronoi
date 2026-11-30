@@ -13,17 +13,16 @@ func (m *Geo) GetAzgaarRegionBiome(r int, elev float64) int {
 }
 
 // GetRegWhittakerModBiomeFunc returns a function that returns the Whittaker biome
-// for a given region.
+// for a given region, accounting for ocean-current temperature anomalies and altitude.
 func (m *Geo) GetRegWhittakerModBiomeFunc() func(r int) int {
-	elevs := m.Elevation.GetValues()
-	maxElev := m.Elevation.Max
 	moiss := m.Moisture.GetValues()
 	maxMois := m.Moisture.Max
+	if maxMois <= 0 {
+		maxMois = 1
+	}
 	return func(r int) int {
-		valElev := elevs[r] / maxElev
 		valMois := moiss[r] / maxMois
-		regLat := m.LatLon[r][0]
-		return getWhittakerModBiome(regLat, valElev, valMois)
+		return genbiome.GetWhittakerModBiome(int(m.GetRegTemperature(r)), int(valMois*MaxPrecipitation))
 	}
 }
 
@@ -35,7 +34,21 @@ func (b HackyBiome) String() string {
 
 // GetRegWhittakerModBiome returns the Whittaker biome for a given region.
 func (m *Geo) GetRegWhittakerModBiome(r int) HackyBiome {
-	return HackyBiome(getWhittakerModBiome(m.LatLon[r][0], m.Elevation.Values[r]/m.Elevation.Max, m.Moisture.Values[r]/m.Moisture.Max))
+	maxMois := m.Moisture.Max
+	if maxMois <= 0 {
+		maxMois = 1
+	}
+	return HackyBiome(genbiome.GetWhittakerModBiome(int(m.GetRegTemperature(r)), int((m.Moisture.Values[r]/maxMois)*MaxPrecipitation)))
+}
+
+// GetRegWhittakerModBiomeColor returns the rendered Whittaker biome color for region r,
+// incorporating ocean-current temperature anomalies and altitude.
+func (m *Geo) GetRegWhittakerModBiomeColor(r int, intensity float64) color.NRGBA {
+	maxMois := m.Moisture.Max
+	if maxMois <= 0 {
+		maxMois = 1
+	}
+	return genbiome.GetWhittakerModBiomeColor(int(m.GetRegTemperature(r)), int((m.Moisture.Values[r]/maxMois)*MaxPrecipitation), intensity)
 }
 
 func getWhittakerModBiome(latitude, elevation, moisture float64) int {

@@ -26,23 +26,37 @@ const (
 	MaxPrecipitation = genbiome.MaxPrecipitationDM // 450cm
 )
 
-// GetMeanAnnualTemp returns the temperature at a given latitude within the range of
-// -15 °C to +30°C because that's the range in which the Whittaker biomes are defined.
-// For this I assume that light hits the globe exactly from a 90° angle with respect
-// to the planitary axis.
-// See: https://www.scratchapixel.com/lessons/3d-basic-rendering/introduction-to-shading/shading-normals (facing ratio)
-// See: http://www-das.uwyo.edu/~geerts/cwx/notes/chap16/geo_clim.html
-// NOTE: -35 °C to +31 °C would be ideally the temp gradient (according to real-life data), but we don't have (yet) any biomes defined for this.
+// GetMeanAnnualTemp returns the mean annual sea-level temperature (°C) at a given
+// latitude using an Earth-calibrated cos^1.45(lat) energy-balance profile:
+//   - Equator (0°):  ~+29.5°C
+//   - 30°:           ~+21.0°C
+//   - 45°:           ~+11.7°C (temperate forests & grasslands)
+//   - 60°:           ~+0.9°C  (boreal taiga)
+//   - 70°:           ~-6.1°C  (arctic tundra)
+//   - Poles (90°):   ~-15.5°C (polar ice cap)
 func GetMeanAnnualTemp(lat float64) float64 {
-	return (math.Sin(various.DegToRad(90-math.Abs(lat))))*RangeTemp + MinTemp
+	cosLat := math.Cos(various.DegToRad(math.Abs(lat)))
+	if cosLat < 0 {
+		cosLat = 0
+	}
+	return math.Pow(cosLat, 1.45)*RangeTemp + MinTemp - 0.5
 }
 
 const MaxAltitudeFactor = gameconstants.EarthMaxElevation // How tall is the tallest mountain with an elevation of 1.0?
 
-// GetRegTemperature returns the average yearly temperature of the given region at the surface.
+// GetRegTemperature returns the average yearly temperature (°C) of the given region
+// at the surface, incorporating ocean-current / maritime temperature anomalies and
+// altitude lapse cooling.
 func (m *Geo) GetRegTemperature(r int) float64 {
-	// TODO: Fix maxElev caching!!!
-	return GetMeanAnnualTemp(m.LatLon[r][0]) - GetTempFalloffFromAltitude(MaxAltitudeFactor*m.Elevation.Values[r]/m.Elevation.Max)
+	var anom float64
+	if r >= 0 && r < len(m.TempAnomaly) {
+		anom = m.TempAnomaly[r]
+	}
+	maxElev := m.Elevation.Max
+	if maxElev <= 0 {
+		maxElev = 1
+	}
+	return GetMeanAnnualTemp(m.LatLon[r][0]) + anom - GetTempFalloffFromAltitude(MaxAltitudeFactor*m.Elevation.Values[r]/maxElev)
 }
 
 // GetTriTemperature returns the average yearly temperature of the given triangle at the surface.
@@ -58,84 +72,7 @@ func (m *Geo) initRegionAirTemperature() {
 }
 
 func (m *Geo) assignRegionAirTemperature() {
-	// TODO: Deduplicate this code with assignRegionWaterTemperature.
-	newTemperature := make([]float64, m.SphereMesh.NumRegions)
-	baseTemperature := make([]float64, m.SphereMesh.NumRegions)
-
-	outregs := make([]int, 0, 8)
-	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		// base
-		// lat := m.LatLon[r][0]
-		// absLat := math.Abs(lat)
-		// lon :=  m.LatLon[r][1]
-		// absLat := math.Abs(lat - m.getSunLattitude())
-		startTemp := m.AirTemperature[r]
-		newTemperature[r] = startTemp
-		baseTemperature[r] = startTemp
-
-		// diffusion
-		neighbors := m.SphereMesh.R_circulate_r(outregs, r)
-		neighborAverage := newTemperature[r]
-		neighborCount := 1
-		for i := 0; i < len(neighbors); i++ {
-			nr := neighbors[i]
-			neighborAverage += newTemperature[nr]
-			neighborCount++
-		}
-		neighborAverage /= float64(neighborCount)
-
-		newTemperature[r] = 0.75*newTemperature[r] + 0.25*neighborAverage
-
-		// newTemperature[r] = clamp(0, 1, newTemperature[r] - map.r_clouds[r]/2)
-	}
-
-	const (
-		transferIn  = 0.001
-		transferOut = 1.0 - transferIn
-		numSteps    = 5
-	)
-
-	// Initialize the movedTemp slice.
-	movedTemp := make([]float64, m.SphereMesh.NumRegions)
-	movedCount := make([]int, m.SphereMesh.NumRegions)
-	for step := 0; step < numSteps; step++ {
-		for r, nt := range newTemperature {
-			// add in the "pulled temp"
-			movedTemp[r] += nt
-			movedCount[r]++
-
-			pr := m.getPreviousNeighbor(outregs, r, m.RegionToWindVecLocal[r])
-			movedTemp[r] += m.AirTemperature[pr]
-			movedCount[r]++
-
-			// add in pushed temp
-			nr := m.GetClosestNeighbor(outregs, r, m.RegionToWindVecLocal[r])
-			if nr == r {
-				continue
-			}
-			// const heldHeat = newTemperature[r] - baseTemperature[r]
-			// const potentialHeat = newTemperature[r] - baseTemperature[nr]
-
-			// movedTemp[nr] = movedTemp[nr]? movedTemp[nr] : 0
-			// movedTemp[r] -= map.r_currents[r]*heldHeat
-			// movedTemp[nr] += map.r_currents[r]*potentialHeat
-			// movedTemp[nr] = movedTemp[nr]? movedTemp[nr] : []float64{}
-			movedTemp[nr] += transferOut*m.AirTemperature[r] + transferIn*nt
-			movedCount[nr]++
-		}
-
-		for r, mc := range movedCount {
-			if mc > 0 {
-				newTemperature[r] = movedTemp[r] / float64(mc)
-				// Reset movedTemp after every step for the next step.
-				movedTemp[r] = 0
-				movedCount[r] = 0
-			}
-			// if (movedTemp[r] !== undefined && movedTemp[r].length > 0) newTemperature[r] = movedTemp[r].reduce((acc, temp) => acc + temp, 0) / movedTemp[r].length
-		}
-		m.AirTemperature = newTemperature
-	}
-	m.AirTemperature = newTemperature
+	m.AirTemperature = m.transportTemperatureField(m.AirTemperature, m.RegionToWindVecLocal, false)
 }
 
 func (m *Geo) initRegionWaterTemperature() {
@@ -148,49 +85,54 @@ func (m *Geo) initRegionWaterTemperature() {
 }
 
 func (m *Geo) transportRegionWaterTemperature() {
+	m.OceanTemperature = m.transportTemperatureField(m.OceanTemperature, m.RegionToOceanVec, true)
+}
+
+// transportTemperatureField diffuses and advects a temperature field along the
+// given per-region vector field. If oceanOnly is true, only ocean regions
+// (elevation <= 0) participate in diffusion and advection.
+func (m *Geo) transportTemperatureField(src []float64, vecs [][2]float64, oceanOnly bool) []float64 {
+	numRegions := m.SphereMesh.NumRegions
 	elevs := m.Elevation.GetValues()
+	cur := make([]float64, numRegions)
 
-	// TODO: Deduplicate this code with assignRegionAirTemperature.
-	newTemperature := make([]float64, m.SphereMesh.NumRegions)
-	baseTemperature := make([]float64, m.SphereMesh.NumRegions)
-	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		if elevs[r] > 0 {
-			newTemperature[r] = 0.5
-		}
-	}
-
-	outregs := make([]int, 0, 8)
-	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		if elevs[r] > 0 {
-			continue
-		}
-
-		// base
-		// lat := m.LatLon[r][0]
-		// absLat := math.Abs(lat)
-		// lon :=  m.LatLon[r][1]
-		// absLat := math.Abs(lat - m.getSunLattitude())
-		startTemp := m.OceanTemperature[r]
-		newTemperature[r] = startTemp
-		baseTemperature[r] = startTemp
-
-		// diffusion
-		neighbors := m.SphereMesh.R_circulate_r(outregs, r)
-		neighborAverage := newTemperature[r]
-		neighborCount := 1
-		for i := 0; i < len(neighbors); i++ {
-			nr := neighbors[i]
-			if elevs[nr] <= 0 {
-				neighborAverage += newTemperature[nr]
+	// 1. Parallel spatial diffusion reading strictly from src (avoiding uninitialized reads).
+	various.KickOffChunkWorkers(numRegions, func(start, end int) {
+		outregs := make([]int, 0, 8)
+		for r := start; r < end; r++ {
+			if oceanOnly && elevs[r] > 0 {
+				cur[r] = 0.5
+				continue
+			}
+			baseTemp := src[r]
+			neighborSum := baseTemp
+			neighborCount := 1
+			for _, nr := range m.SphereMesh.R_circulate_r(outregs, r) {
+				if oceanOnly && elevs[nr] > 0 {
+					continue
+				}
+				neighborSum += src[nr]
 				neighborCount++
 			}
+			cur[r] = 0.75*baseTemp + 0.25*(neighborSum/float64(neighborCount))
 		}
-		neighborAverage /= float64(neighborCount)
+	})
 
-		newTemperature[r] = 0.75*newTemperature[r] + 0.25*neighborAverage
-
-		// newTemperature[r] = clamp(0, 1, newTemperature[r] - map.r_clouds[r]/2)
-	}
+	// 2. Precompute upwind (prevReg) and downwind (nextReg) neighbors once in parallel.
+	prevReg := make([]int, numRegions)
+	nextReg := make([]int, numRegions)
+	various.KickOffChunkWorkers(numRegions, func(start, end int) {
+		outregs := make([]int, 0, 8)
+		for r := start; r < end; r++ {
+			if oceanOnly && elevs[r] > 0 {
+				prevReg[r] = r
+				nextReg[r] = r
+				continue
+			}
+			prevReg[r] = m.getPreviousNeighbor(outregs, r, vecs[r])
+			nextReg[r] = m.GetClosestNeighbor(outregs, r, vecs[r])
+		}
+	})
 
 	const (
 		transferIn  = 0.001
@@ -198,47 +140,39 @@ func (m *Geo) transportRegionWaterTemperature() {
 		numSteps    = 5
 	)
 
-	// Initialize the movedTemp slice.
-	movedTemp := make([]float64, m.SphereMesh.NumRegions)
-	movedCount := make([]int, m.SphereMesh.NumRegions)
+	movedTemp := make([]float64, numRegions)
+	movedCount := make([]int, numRegions)
+	next := make([]float64, numRegions)
+
 	for step := 0; step < numSteps; step++ {
-		for r, nt := range newTemperature {
-			// add in the "pulled temp"
+		for r, nt := range cur {
 			movedTemp[r] += nt
 			movedCount[r]++
 
-			pr := m.getPreviousNeighbor(outregs, r, m.RegionToOceanVec[r])
-			if elevs[pr] <= 0 {
-				movedTemp[r] += m.OceanTemperature[pr]
+			pr := prevReg[r]
+			if !oceanOnly || elevs[pr] <= 0 {
+				movedTemp[r] += cur[pr]
 				movedCount[r]++
 			}
 
-			// add in pushed temp
-			nr := m.GetClosestNeighbor(outregs, r, m.RegionToOceanVec[r])
-			if nr == r || elevs[nr] > 0 {
+			nr := nextReg[r]
+			if nr == r || (oceanOnly && elevs[nr] > 0) {
 				continue
 			}
-			// const heldHeat = newTemperature[r] - baseTemperature[r]
-			// const potentialHeat = newTemperature[r] - baseTemperature[nr]
-
-			// movedTemp[nr] = movedTemp[nr]? movedTemp[nr] : 0
-			// movedTemp[r] -= map.r_currents[r]*heldHeat
-			// movedTemp[nr] += map.r_currents[r]*potentialHeat
-			// movedTemp[nr] = movedTemp[nr]? movedTemp[nr] : []float64{}
-			movedTemp[nr] += transferOut*m.OceanTemperature[r] + transferIn*nt
+			movedTemp[nr] += transferOut*cur[r] + transferIn*nt
 			movedCount[nr]++
 		}
 
 		for r, mc := range movedCount {
 			if mc > 0 {
-				newTemperature[r] = movedTemp[r] / float64(mc)
-				// Reset movedTemp after every step for the next step.
+				next[r] = movedTemp[r] / float64(mc)
 				movedTemp[r] = 0
 				movedCount[r] = 0
+			} else {
+				next[r] = cur[r]
 			}
-			// if (movedTemp[r] !== undefined && movedTemp[r].length > 0) newTemperature[r] = movedTemp[r].reduce((acc, temp) => acc + temp, 0) / movedTemp[r].length
 		}
-		m.OceanTemperature = newTemperature
+		cur, next = next, cur
 	}
-	m.OceanTemperature = newTemperature
+	return cur
 }

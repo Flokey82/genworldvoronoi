@@ -193,125 +193,69 @@ func (m *Geo) GetErosionRate2() []float64 {
 	// Get current elevation values.
 	elev := m.Elevation.GetValues()
 
+	dh := m.Downhill.GetValues()
+	seenGen := make([]uint32, m.SphereMesh.NumRegions)
+	var gen uint32
+	stack := make([]int, 0, 64)
+	outRegs := make([]int, 0, 8)
+
 	for r, fl := range flux {
-		// Skip all regions below sea level if we have set the flag.
 		if erodeOnlyAboveSealevel && elev[r] < 0 {
 			continue
 		}
-		// The steeper the incline, the more V-shaped the riverbed becomes,
-		// while a river on a low incline will carve a more U shaped riverbed.
-		//
-		// y = pow(|x|, e)
-		//
-		// The exponent (e) determines the shape of the eroded ravine, or the
-		// remaining height (y) at a certain distance (x) from the river center.
-		//         _  _
-		// e = 1:   \/
-		//         _   _
-		// e = 2:   \_/
-		//         _   _
-		// e = 4+:  |_|
-		//
-		// Therefore we calculate the exponent (e) for the function shaping
-		// the riverbed (shape of erosion pattern) based on the steepness of the region.
+		if maxFlux <= 0 {
+			continue
+		}
 		exponent := minExp + varExp*(1.0-steeps[r])
-
-		// The amount of flux determines how wide the resulting eroded path is.
-		//
-		// NOTE: We assume that a higher flux will mean that theoretically the resulting river
-		// will become wider due to the additional required space for transporting the larger
-		// water volume.
 		fluxVal := math.Sqrt(fl / maxFlux)
-
-		// Calculate maximum erosion distance based on the water flow intensity aka flux.
-		//
-		// NOTE: Since rivers slow down the wider they are, they start to be less erosive with higher flux.
-		//
-		// WARNING: The maxDist value currently represents both the max width of the riverbed as well as the
-		// maximum erosion value at the river center (r). This is not really ideal, but it works.
 		maxDist := fluxVal * maxErosionDistance
 		if maxDist == 0 {
 			continue
 		}
 
-		// Assign the erosion intensity for (r) if it is larger
-		// than the current value set for it.
-		// TODO: sharp drops should carve with higher intensity.
 		toE[r] = math.Max(maxDist, toE[r])
 
-		// Get lat/lon of the current region to calculate the great arc
-		// distance of each neighbor visited by doErode().
 		rLatLon := m.LatLon[r]
-
-		// If we have a downhill neighbor, use its lat lon coordinates
-		// for the arc segment distance.
 		dLatLon := rLatLon
-		dh := m.Downhill.GetValues()
 		if rdh := dh[r]; rdh >= 0 {
 			dLatLon = m.LatLon[rdh]
 		}
 
-		// seen will keep track of all regions whose neighbors doErode()
-		// has already visited (to prevent infinite recursion).
-		seen := make(map[int]bool)
+		gen++
+		if gen == 0 {
+			clear(seenGen)
+			gen = 1
+		}
+		seenGen[r] = gen
+		stack = append(stack[:0], r)
 
-		// doErode() is the erosion function which will determine how
-		// much a region will be eroded depending on the variables
-		// we calculated above and the distance of the neighbor
-		// region (reg) to the river center region (r).
-		var doErode func(reg int)
+		for len(stack) > 0 {
+			reg := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
 
-		doErode = func(reg int) {
-			// Skip visiting all neighbor regions we have already visited.
-			if seen[reg] {
-				return
-			}
-			// Make sure we note that we (will have) visited all neighbors of reg.
-			seen[reg] = true
-
-			// Visit all neighbors of reg and calculate the erosion rate for each.
-			for _, nb := range m.GetRegNeighbors(reg) {
+			for _, nb := range m.SphereMesh.R_circulate_r(outRegs, reg) {
+				if seenGen[nb] == gen {
+					continue
+				}
 				nbLatLon := m.LatLon[nb]
-
-				// Calculate distance to the arc/line segment of the river (r->rdh).
 				dist := various.CrossArc(rLatLon[0], rLatLon[1], dLatLon[0], dLatLon[1], nbLatLon[0], nbLatLon[1])
-
-				// Skip everything that is too far away.
 				if math.IsNaN(dist) || dist > maxDist {
 					continue
 				}
+				seenGen[nb] = gen
 
-				// Calculate distance as value from 0.0 to 1.0, representing
-				// the range of 0.0 to maxDist.
 				distRes := dist / maxDist
-
-				// Now apply the formula that will shape the riverbed we
-				// have described above.
 				erode := math.Pow(distRes, exponent)
-
-				// Check if we've exceeded the maximum erosion value distance.
-				if erode > maxDist {
-					return
+				if erode >= 1.0 {
+					continue
 				}
-
-				// NOTE: Since the formula gives us a higher value with increasing
-				// distance, we use the value to REDUCE the maximum erosion value
-				// (maxDist). The further we are away from (r), the weaker the
-				// erosion.
-				toErode := maxDist - erode
-
-				// If we have already an erosion value for (nb), we make sure
-				// to use the higher erosion value.
-				toE[nb] = math.Max(toErode, toE[nb])
-
-				// Visit all neighbors of nb and calculate their erosion values.
-				doErode(nb)
+				toErode := maxDist * (1.0 - erode)
+				if toErode > toE[nb] {
+					toE[nb] = toErode
+				}
+				stack = append(stack, nb)
 			}
 		}
-
-		// Call the recursive erosion function for the current region (r).
-		// This will calculate the erosion values for all neighbors of (r).
-		doErode(r)
 	}
 	return toE
 }

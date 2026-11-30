@@ -1,780 +1,669 @@
 package geo
 
 import (
-	"log"
 	"math"
-	"sort"
 
 	"github.com/Flokey82/genworldvoronoi/various"
 )
 
-// assignOceanCurrents will calculate the ocean currents for the map.
-// NOTE: THIS IS NOT WORKING YET!!!!!
-// For interesting approaches, see:
-// https://forhinhexes.blogspot.com/search/label/Currents
-// https://github.com/FreezeDriedMangos/realistic-planet-generation-and-simulation
-func (m *Geo) assignOceanCurrents() {
-	regCurrentVec := make([][2]float64, m.SphereMesh.NumRegions)
+const (
+	oceanGridLon = 144 // 2.5° longitude resolution (matches synoptic weather grid)
+	oceanGridLat = 72  // 2.5° latitude resolution
+)
 
-	// Let's calculate the ocean currents.
-	// Build the region to region neighbor vectors.
-	regToRegNeighborVec := m.getRegionToNeighborVec()
-
-	// Calculate the pressure in each ocean region.
-	regPressure := m.CalcCurrentPressure(regCurrentVec)
-
-	// Get elevation values.
-	elevs := m.Elevation.GetValues()
-
-	// deflectAndSplit is a function that takes a region and
-	// returns a vector. It is used to calculate the ocean currents.
-	// If the region's current vector is pointing towards a land region,
-	// the vector is deflected towards the closes ocean region (or the region
-	// with the lowest pressure).
-	deflectAndSplit := func(reg int, useLowPressure bool) [2]float64 {
-		// If the region is not an ocean region, return the zero vector.
-		if elevs[reg] > 0 {
-			return [2]float64{0.0, 0.0}
-		}
-
-		// If the region is an ocean region, calculate the vector to
-		// each of its neighbors. If the neighbor in the direction of
-		// the ocean current is a land region, deflect the current
-		// vector and split it into two vectors to the neighboring
-		// ocean regions.
-		vec := regCurrentVec[reg]
-		var oceanRegions, landRegions []int
-		var oceanRegionDot, landRegionDot []float64
-		var oceanRegionVec, landRegionVec [][2]float64
-		// Calculate the dot product of the current vector and the
-		// vector to each neighbor.
-		for _, nb := range m.GetRegNeighbors(reg) {
-			nbVec := various.CalcVecFromLatLong(m.LatLon[reg][0], m.LatLon[reg][1], m.LatLon[nb][0], m.LatLon[nb][1])
-			nbVec = various.Normal2(nbVec)
-
-			// Get the dot product of the current vector and the
-			// vector to the neighbor.
-			dot := various.Dot2(vec, nbVec)
-
-			if elevs[nb] > 0 {
-				landRegions = append(landRegions, nb)
-				landRegionDot = append(landRegionDot, dot)
-				landRegionVec = append(landRegionVec, nbVec)
-			} else {
-				oceanRegions = append(oceanRegions, nb)
-				oceanRegionDot = append(oceanRegionDot, dot)
-				oceanRegionVec = append(oceanRegionVec, nbVec)
-			}
-		}
-
-		// If there are no land or ocean regions, return the current vector.
-		if len(landRegions) == 0 || len(oceanRegions) == 0 {
-			return vec
-		}
-
-		if useLowPressure {
-			// Here we deflect the current vector towards the lowest pressure
-			// ocean region if we have a high pressure ocean region.
-			p := regPressure[reg]
-			if p > 0 {
-				// Find the lowest pressure ocean region.
-				minPressure := 1.0
-				minPressureIdx := -1
-				for i := range oceanRegions {
-					if regPressure[oceanRegions[i]] < minPressure {
-						minPressure = regPressure[oceanRegions[i]]
-						minPressureIdx = i
-					}
-				}
-
-				// Rotate the current vector towards the closest ocean region by
-				// averaging the current vector and the vector to the closest ocean
-				// region.
-				if minPressureIdx != -1 && minPressure < p {
-					oceanReg := oceanRegions[minPressureIdx]
-					vec = various.Add2(vec, various.Scale2(regToRegNeighborVec[reg][oceanReg], p-minPressure))
-				}
-			} else {
-				// Find the highest pressure ocean region.
-				maxPressure := -1.0
-				maxPressureIdx := -1
-				for i := range oceanRegions {
-					if regPressure[oceanRegions[i]] > maxPressure {
-						maxPressure = regPressure[oceanRegions[i]]
-						maxPressureIdx = i
-					}
-				}
-
-				// Rotate the current vector towards the closest ocean region by
-				// averaging the current vector and the vector to the closest ocean
-				// region.
-				if maxPressureIdx != -1 && maxPressure > p {
-					oceanReg := oceanRegions[maxPressureIdx]
-					vec = various.Add2(vec, various.Scale2(regToRegNeighborVec[reg][oceanReg], p-maxPressure))
-				}
-			}
-			vec = various.Normalize2(vec)
-		} else {
-			// Deflect the current vector towards the closest ocean region.
-			maxDot1 := -1.0
-			maxDot1Idx := -1
-			for i := range oceanRegions {
-				if oceanRegionDot[i] > maxDot1 {
-					maxDot1 = oceanRegionDot[i]
-					maxDot1Idx = i
-				}
-			}
-
-			// NOTE: Maybe we shouldn't normalize the vectors here, but use the
-			// pressure build up to better determine the strength of the currents
-			// and their actual influence on each other. We can normalize the
-			// vectors after each iteration.
-			if maxDot1Idx != -1 {
-				oceanReg := oceanRegions[maxDot1Idx]
-				// Scale the new vector and normalize it.
-				vecDot := oceanRegionVec[maxDot1Idx]
-				if vecDot == various.Zero2 {
-					vecDot = various.Normal2(vec)
-				}
-				added := various.Scale2(regToRegNeighborVec[reg][oceanReg], 1.0)
-				regCurrentVec[oceanReg] = various.Normal2(various.Add2(regCurrentVec[oceanReg], added))
-
-				// Since we want the vector to snake along the coast, we need to
-				// rotate the current vector towards the closest ocean region.
-				// Find the highest dot product (closest to the current vector).
-
-				// Rotate the current vector towards the closest ocean region by
-				// averaging the current vector and the vector to the closest ocean
-				// region.
-				vec = various.Normalize2(various.Add2(vec, oceanRegionVec[maxDot1Idx]))
-			}
-
-			// Normalize the current vector.
-			vec = various.Normalize2(vec)
-		}
-
-		// Return the current vector.
-		return vec
-	}
-
-	// propagateCurrent propagates the current vector from the given region to
-	// all neighboring regions until the current vector is zero.
-	var propagateCurrent func(reg int)
-	propagateCurrent = func(reg int) {
-		useDot := true
-		if regCurrentVec[reg] == various.Zero2 {
-			return
-		}
-		// Propagate the current vector to all neighboring regions.
-		for _, neighbor := range m.GetRegNeighbors(reg) {
-			// Skip elevation above sea level and regions with a current vector
-			// already set.
-			if elevs[neighbor] > 0 || regCurrentVec[neighbor] != various.Zero2 {
-				continue
-			}
-			// Set the current vector using the dot product to scale the vector
-			// towards the neighboring region.
-			if useDot {
-				dot := various.Dot2(regCurrentVec[reg], regToRegNeighborVec[reg][neighbor])
-				regCurrentVec[neighbor] = various.Add2(regCurrentVec[reg], various.Scale2(regToRegNeighborVec[reg][neighbor], dot))
-			} else {
-				regCurrentVec[neighbor] = various.Add2(regCurrentVec[reg], various.Scale2(regToRegNeighborVec[reg][neighbor], 0.5))
-			}
-			regCurrentVec[neighbor] = various.Normalize2(regCurrentVec[neighbor])
-
-			// Propagate the current vector to the neighboring region.
-			propagateCurrent(neighbor)
-		}
-	}
-
-	// Reinforce the primary currents.
-	m.seedOceanCurrents(regCurrentVec)
-	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		// Check if we deflected the current vector.
-		regCurrentVec[r] = deflectAndSplit(r, false)
-	}
-
-	// Now interpolate all set vectors with all other set vectors.
-	// This is done to make the ocean currents more realistic.
-	for i := 0; i < 100; i++ {
-		// Reinforce the primary currents.
-		m.seedOceanCurrents(regCurrentVec)
-		/*
-			// Calculate the pressure in each ocean region.
-			regPressure = m.calcCurrentPressure(regCurrentVec)
-			// Reinforce the primary currents.
-			for r := 0; r < m.mesh.NumRegions; r++ {
-				// Skip elevation above sea level.
-				if m.Elevation[r] > 0 {
-					continue
-				}
-				propagateCurrent(r)
-			}*/
-
-		// TODO: Loop through regions and resolve the pressure differentials.
-
-		// Sort the regions by their "downstream" direction.
-		regions := m.getCurrentSortOrder(regCurrentVec, false)
-		// Calculate the pressure in each ocean region.
-		regPressure = m.CalcCurrentPressure(regCurrentVec)
-		// Sort the regions by pressure (highest pressure first)
-		sort.Slice(regions, func(i, j int) bool {
-			return regPressure[regions[i]] > regPressure[regions[j]]
-		})
-		for _, r := range regions {
-			if elevs[r] > 0 {
-				continue
-			}
-			regCurrentVec[r] = deflectAndSplit(r, true)
-		}
-
-		// Average the vectors with all set neighbor vectors.
-		for _, r := range regions {
-			if elevs[r] > 0 {
-				continue
-			}
-
-			// Average with all set neighbor vectors.
-			var sumVec [2]float64
-			var numVec int
-			for _, nb := range m.GetRegNeighbors(r) {
-				if elevs[nb] > 0 || regCurrentVec[nb] == various.Zero2 {
-					continue
-				}
-				sumVec = various.Add2(sumVec, regCurrentVec[nb])
-				numVec++
-			}
-			if numVec > 0 {
-				if regCurrentVec[r] != various.Zero2 {
-					sumVec = various.Add2(sumVec, regCurrentVec[r])
-					numVec++
-				}
-				regCurrentVec[r] = various.Normalize2(sumVec)
-			}
-			if regCurrentVec[r] == various.Zero2 {
-				continue
-			}
-			regCurrentVec[r] = deflectAndSplit(r, true)
-		}
-	}
-
-	m.RegionToOceanVec = regCurrentVec
+// oceanWindStressU returns the smooth zonal wind stress (eastward > 0, westward < 0)
+// driving Earth-like ocean gyres:
+//   - Tropical Trade Winds (0°..30°): westward, peaking near 13°
+//   - Mid-latitude Westerlies (30°..65°): eastward, peaking near 49°
+//   - Polar Easterlies (65°..90°): westward, peaking near 74°
+func oceanWindStressU(latDeg float64) float64 {
+	a := math.Abs(latDeg)
+	// Smooth Earth-calibrated zonal wind stress:
+	//   Trades peak ~13° (-1.0), zero ~30°, Westerlies peak ~44.5° (+1.18),
+	//   zero ~62°, Polar Easterlies peak ~75° (-0.50).
+	// Placing the westerly stress peak near 44.5° separates the subtropical gyre
+	// (Gulf Stream / Kuroshio) from the subpolar gyre (cold southward Labrador /
+	// Oyashio currents along 46°..64° western margins) just like real Earth.
+	trades := -1.00 * math.Exp(-math.Pow((a-13.0)/12.5, 2))
+	eqFill := -0.40 * math.Exp(-math.Pow(a/9.0, 2))
+	west := 1.18 * math.Exp(-math.Pow((a-44.5)/12.0, 2))
+	polar := -0.50 * math.Exp(-math.Pow((a-75.0)/9.5, 2))
+	return trades + eqFill + west + polar
 }
 
-// getCurrentSortOrder returns the regions sorted by their position and downstream direction.
-func (m *Geo) getCurrentSortOrder(revVecs [][2]float64, reverse bool) []int {
-	_, orderedRegs := m.GetVectorSortOrder(revVecs, reverse)
-	return orderedRegs
-}
-
-func (m *Geo) assignOceanCurrentsInflowOutflow() {
-	// Calculate the inflow and outflow of each ocean region, which can be used
-	// to calculate the ocean currents.
-
-	// We start off by setting the primary ocean current vectors and then iterate
-	// over the regions to calculate the inflow and outflow vectors, depending
-	// on the pressure in the region.
-	regCurrentVec := make([][2]float64, m.SphereMesh.NumRegions)
-
-	// Build the region to region neighbor vectors.
-	regToRegNeighborVec := m.getRegionToNeighborVec()
-
-	// Get elevation values.
-	elevs := m.Elevation.GetValues()
-
-	// Loop a few times to establis an equilibrium.
-	for i := 0; i < 100; i++ {
-		// Set the primary ocean current vectors.
-		m.seedOceanCurrents(regCurrentVec)
-
-		// Calculate the pressure in each ocean region.
-		regPressure := m.CalcCurrentPressure(regCurrentVec)
-
-		// Calculate the inflow and outflow vectors based on the pressure difference.
-		for reg := 0; reg < m.SphereMesh.NumRegions; reg++ {
-			// If the region is not an ocean region, skip it.
-			if elevs[reg] > 0 {
-				continue
-			}
-			// Calculate the inflow and outflow vectors.
-			// The inflow vector is the sum of the vectors of the neighbors
-			// that have a positive pressure.
-			// The outflow vector is the current vector.
-			inflowVec := [2]float64{0, 0}
-			outflowVec := [2]float64{0, 0}
-			for _, neighbor := range m.GetRegNeighbors(reg) {
-				// Skip neighbors that are not ocean regions.
-				if elevs[neighbor] > 0 {
-					continue
-				}
-				// If the neghbor has no current, we can skip it.
-				if regCurrentVec[neighbor] == [2]float64{0, 0} {
-					continue
-				}
-				// Calculate the dot product of the vector from the neighbor to the
-				// current region and the current vector of the neighbor.
-				// This will tell us how much of the current vector of the neighbor
-				// is flowing into the current region.
-				dot := various.Dot2(various.Normalize2(regToRegNeighborVec[neighbor][reg]), various.Normalize2(regCurrentVec[neighbor]))
-
-				// If the dot product is positive, the neighbor is flowing into the
-				// current region, so it is part of the inflow vector.
-				if dot > 0 {
-					inflowVec = various.Add2(inflowVec, various.Scale2(regCurrentVec[neighbor], dot))
-				} else if dot < 0 {
-					// If the dot product is negative, the neighbor is flowing out of
-					// the current region, so it is part of the outflow vector.
-					outflowVec = various.Add2(outflowVec, various.Scale2(regCurrentVec[neighbor], -dot))
-				}
-			}
-
-			// The difference in magnitude between the inflow and outflow vectors
-			// indicates the pressure difference.
-			lenIn := various.Len2(inflowVec)
-			lenOut := various.Len2(outflowVec)
-			diff := lenIn - lenOut
-
-			log.Println("reg", reg, "pressure", regPressure[reg], "inflow", lenIn, "outflow", lenOut, "diff", diff)
-
-			// If we have a pressure difference, we need to adjust the current vector.
-			if regPressure[reg] != 0 {
-				// Loop through all neighbors and adjust the current vector.
-				for _, neighbor := range m.GetRegNeighbors(reg) {
-					if elevs[neighbor] > 0 {
-						continue
-					}
-					// Skip higher pressure regions.
-					if regPressure[neighbor] > regPressure[reg] {
-						continue
-					}
-					// Calculate the dot product of the vector from the neighbor to the
-					// current region and the current vector of the neighbor.
-					// This will tell us how much of the current vector of the neighbor
-					// is flowing into the current region.
-					dot := various.Dot2(various.Normalize2(regToRegNeighborVec[neighbor][reg]), various.Normalize2(regCurrentVec[neighbor]))
-					// If the dot product is positive, the neighbor is flowing into the
-					// current region, so it is part of the inflow vector.
-					if dot > 0 {
-						// Calculate the amount of the inflow vector that will be
-						// transferred to the neighbor.
-						transfer := dot * regPressure[reg]
-						// Add the transfer to the neighbor's current vector.
-						regCurrentVec[neighbor] = various.Add2(regCurrentVec[neighbor], various.Scale2(inflowVec, transfer))
-						// Subtract the transfer from the current region's current vector.
-						regCurrentVec[reg] = various.Add2(regCurrentVec[reg], various.Scale2(inflowVec, -transfer))
-					}
-				}
-			}
-		}
-
-		// Normalize the current vectors.
-		for reg := 0; reg < m.SphereMesh.NumRegions; reg++ {
-			// If the region is not an ocean region, skip it.
-			if elevs[reg] > 0 {
-				continue
-			}
-			// Normalize the current vector.
-			regCurrentVec[reg] = various.Normal2(regCurrentVec[reg])
-		}
-	}
-	m.RegionToOceanVec = regCurrentVec
-}
-
-func (m *Geo) CalcCurrentPressure(currentVecs [][2]float64) []float64 {
-	// Calculate the pressure in each region based on inflow and outflow.
-	// The pressure is the sum of the inflow and outflow vectors.
-	// A non-zero pressure means that the current is not balanced.
-	// The pressure is used to calculate the ocean currents.
-
-	// Build the region to region neighbor vectors.
-
-	// TODO: Use the function (but this leads to odd results?????)
-	regToRegNeighborVec := make([]map[int][2]float64, m.SphereMesh.NumRegions)
-	for reg := 0; reg < m.SphereMesh.NumRegions; reg++ {
-		regToRegNeighborVec[reg] = make(map[int][2]float64)
-		for _, neighbor := range m.GetRegNeighbors(reg) {
-			// TODO: This will cause artifacts around +/- 180 degrees.
-			regToRegNeighborVec[reg][neighbor] = various.Normalize2(various.CalcVecFromLatLong(m.LatLon[reg][0], m.LatLon[reg][1], m.LatLon[neighbor][0], m.LatLon[neighbor][1]))
-		}
-	}
-
-	// Get elevation values.
-	elevs := m.Elevation.GetValues()
-
-	// Calculate the pressure in each region.
-	pressure := make([]float64, m.SphereMesh.NumRegions)
-	for reg := 0; reg < m.SphereMesh.NumRegions; reg++ {
-		// If the region is not an ocean region, skip it.
-		if elevs[reg] > 0 {
-			continue
-		}
-		// We need to iterate over the neighbors and see if a current vector
-		// is set. If so, we need to add the dot product times the magnitude
-		// of the neighbor vector to the pressure.
-		for _, neighbor := range m.GetRegNeighbors(reg) {
-			// Skip the neighbor if it is not an ocean region.
-			if elevs[neighbor] > 0 {
-				continue
-			}
-
-			// Incoming current.
-			if currentVecs[neighbor] != [2]float64{0, 0} {
-				// Calculate the dot product of the vector from the neighbor to the
-				// current region and the current vector of the neighbor.
-				// This will tell us how much of the current vector of the neighbor
-				// is flowing into the current region.
-				// We multiply the dot product with the magnitude of the neighbor
-				// vector to get the pressure.
-				// Only add the pressure if the dot product is positive.
-				dot := various.Dot2(regToRegNeighborVec[neighbor][reg], various.Normalize2(currentVecs[neighbor]))
-				if dot > 0 {
-					pressure[reg] += dot * various.Len2(currentVecs[neighbor])
-				}
-			}
-
-			// Outgoing current.
-			if currentVecs[reg] != [2]float64{0, 0} {
-				// Now do the opposite. If our current streams into the neighbor,
-				// we need to subtract the pressure from the current region.
-				dot := various.Dot2(regToRegNeighborVec[reg][neighbor], various.Normalize2(currentVecs[reg]))
-				if dot > 0 {
-					pressure[reg] -= dot * various.Len2(currentVecs[reg])
-				}
-			}
-		}
-		// The remaining pressure indicates unbalanced currents.
-	}
-	return pressure
-}
-
-func (m *Geo) seedOceanCurrents(currents [][2]float64) {
-	// Get elevation values.
-	elevs := m.Elevation.GetValues()
-
-	// Seed the ocean currents with the given vectors.
-	for reg := 0; reg < m.SphereMesh.NumRegions; reg++ {
-		// If the region is not an ocean region, set the vector to zero.
-		if elevs[reg] > 0 {
-			currents[reg] = [2]float64{0, 0}
-			continue
-		}
-		lat := math.Abs(m.LatLon[reg][0])
-		if lat <= 2.2 && lat >= 0.5 {
-			// Initialize the currents at the equator to flow from west to east.
-			currents[reg] = [2]float64{-1.0, 0.0}
-		} else if lat >= 59.2 && lat <= 62.2 {
-			// Initialize the currents at the arctic / antarctic circles to flow
-			// from east to west.
-			currents[reg] = [2]float64{1.0, 0.0}
-		}
-	}
-}
-
-func (m *Geo) getRegionToNeighborVec() []map[int][2]float64 {
-	useFancyFunc := false
-	regToNeighborVec := make([]map[int][2]float64, m.SphereMesh.NumRegions)
-	for reg := 0; reg < m.SphereMesh.NumRegions; reg++ {
-		regToNeighborVec[reg] = make(map[int][2]float64)
-		rLat, rLon := m.LatLon[reg][0], m.LatLon[reg][1]
-		for _, neighbor := range m.GetRegNeighbors(reg) {
-			if useFancyFunc {
-				regToNeighborVec[reg][neighbor] = various.Normalize2(various.CalcVecFromLatLong(rLat, rLon, m.LatLon[neighbor][0], m.LatLon[neighbor][1]))
-				continue
-			}
-			// Calculate the vector between the current region and the neighbor from lat/long.
-			nbLat, nbLon := m.LatLon[neighbor][0], m.LatLon[neighbor][1]
-
-			vec := [2]float64{nbLon - rLon, nbLat - rLat}
-			regToNeighborVec[reg][neighbor] = various.Normal2(vec)
-
-		}
-	}
-	return regToNeighborVec
-}
-
-func (m *Geo) genOceanCurrents2() {
-	regCurrentVec := make([][2]float64, m.SphereMesh.NumRegions)
-
-	// Seed the ocean currents.
-	m.seedOceanCurrents(regCurrentVec)
-
-	// Build the region to region neighbor vectors.
-	regToRegNeighborVec := m.getRegionToNeighborVec()
-
-	// Get elevation values.
-	elevs := m.Elevation.GetValues()
-
-	deflectCurrent := func(r int) [2]float64 {
-		if elevs[r] > 0 || regCurrentVec[r] == various.Zero2 {
-			return [2]float64{0, 0}
-		}
-
-		// Check if the current vector is pointing into the land.
-		// If so, we need to deflect it.
-		currentVec := regCurrentVec[r]
-		maxDotLand := math.Inf(-1)
-		maxDotOcean := math.Inf(-1)
-		maxRegOcean := -1
-		for _, neighbor := range m.GetRegNeighbors(r) {
-			dot := various.Dot2(various.Normalize2(regToRegNeighborVec[r][neighbor]), various.Normalize2(currentVec))
-			if elevs[neighbor] > 0 {
-				if dot > maxDotLand {
-					maxDotLand = dot
-				}
-			} else {
-				if dot > maxDotOcean || maxRegOcean < 0 {
-					maxDotOcean = dot
-					maxRegOcean = neighbor
-				}
-			}
-		}
-
-		// If the max dot product for land is greater than the max dot product
-		// for ocean, we need to deflect the current vector.
-		if maxDotLand >= 0 && maxRegOcean >= 0 {
-			return various.Normalize2(regToRegNeighborVec[r][maxRegOcean])
-		}
-		return currentVec
-	}
-	newVec := make([][2]float64, m.SphereMesh.NumRegions)
-
-	// Loop once so we can see what it looks like.
-	for i := 0; i < 1; i++ {
-		// Deflect the current vectors.
-		for r := range regCurrentVec {
-			newVec[r] = deflectCurrent(r)
-		}
-		regCurrentVec, newVec = newVec, regCurrentVec
-	}
-	m.RegionToOceanVec = regCurrentVec
-}
-
+// assignOceanCurrents3 computes resolution-invariant, physics-based global ocean
+// currents, Sea Surface Temperatures (SST), and wind-advected marine temperature
+// anomalies on a fixed 144×72 spherical grid:
+//
+//  1. Solves Stommel's (1948) wind-driven barotropic streamfunction PDE
+//     (r * nabla^2(psi) + beta * d(psi)/dx = curl(tau)) with psi = 0 on mid/low-lat
+//     continents and island-integral boundary values on polar continents separated
+//     by circumpolar ocean channels (producing western-boundary jets like the Gulf
+//     Stream, Kuroshio, Brazil, Agulhas, and East Australian currents; broad cool
+//     eastern-boundary currents like Humboldt, Benguela, California, and Canary;
+//     subpolar gyres; and the Antarctic Circumpolar Current).
+//  2. Derives strictly non-divergent velocities (u = -dpsi/dy, v = +dpsi/dx).
+//  3. Solves steady-state SST upwind advection-diffusion-relaxation + eastern-boundary
+//     coastal upwelling cooling on the ocean grid, populating m.OceanTemperature.
+//  4. Advects marine SST anomalies inland along prevailing surface winds to populate
+//     m.TempAnomaly and m.AirTemperature, so warm/cold currents shape coastal climates.
 func (m *Geo) assignOceanCurrents3() {
-	useGoRoutines := true
-
-	// Adapted from:
-	// https://github.com/FreezeDriedMangos/realistic-planet-generation-and-simulation/blob/main/src/Generate_Weather.js
-
-	// Assign the ocean currents to the mesh.
-	const latLeeway = 2
-	seedSupergroup := make(map[int]int)
-
-	//const numCurrentBandsPerHemisphere = 2
-	//const step = 90/numCurrentBandsPerHemisphere
-	//const seedLatsBands = []
-	//for(let l = step / 2; l < 90; l += step) seedLatsBands.push(l)
-
-	// Get elevation values.
+	numRegions := m.SphereMesh.NumRegions
 	elevs := m.Elevation.GetValues()
 
-	// initialize output variable
-	r_currents := make([][2]float64, m.SphereMesh.NumRegions)
-
-	// select seeds. all regions that are "close enough" to the center of a current band becomes a seed
-	var seeds []int
-	bands := [][2]float64{
-		{75.0, 60.0},
-		// {37.5, 22.5},
-		// {15.0, 0.01},
+	// 1. Rasterize ocean mask onto the 144×72 spherical grid (resolution-invariant).
+	var totCnt, ocnCnt [oceanGridLat][oceanGridLon]float64
+	for r := 0; r < numRegions; r++ {
+		j, i := latLonToOceanCell(m.LatLon[r][0], m.LatLon[r][1])
+		totCnt[j][i]++
+		if elevs[r] <= 0 {
+			ocnCnt[j][i]++
+		}
 	}
-	for _, band := range bands {
-		highLatBand := band[0]
-		lowLatBand := band[1]
-		//const highLatBand = 75.0 // 67.5
-		//const lowLatBand = 60.0  // 22.5
-		for r := 0; r < m.SphereMesh.NumRegions; r++ {
-			if elevs[r] > 0 {
+
+	var isOcean [oceanGridLat][oceanGridLon]bool
+	for j := 0; j < oceanGridLat; j++ {
+		for i := 0; i < oceanGridLon; i++ {
+			if totCnt[j][i] > 0 {
+				isOcean[j][i] = (ocnCnt[j][i] / totCnt[j][i]) >= 0.45
+			} else {
+				// Fallback for very coarse meshes: borrow nearest populated neighbor.
+				isOcean[j][i] = true
+			}
+		}
+	}
+
+	// 2. Detect polar landmasses separated from equatorial continents by a circumpolar
+	//    ocean channel (e.g. Antarctica across the Southern Ocean / Drake Passage).
+	//    Assigning a non-zero constant streamfunction on such polar continents yields
+	//    a strictly non-divergent Antarctic Circumpolar Current (ACC).
+	var landComp [oceanGridLat][oceanGridLon]int
+	compMinLat := make(map[int]float64)
+	compMaxLat := make(map[int]float64)
+	compID := 0
+	type cell struct{ j, i int }
+	queue := make([]cell, 0, 256)
+	for j := 0; j < oceanGridLat; j++ {
+		for i := 0; i < oceanGridLon; i++ {
+			if isOcean[j][i] || landComp[j][i] != 0 {
 				continue
 			}
-
-			lat := m.LatLon[r][0]
-			//lon := m.LatLon[r][1]
-
-			// let band = seedLatBands.filter(bandLat => Math.abs(lat-bandLat) < latLeeway)[0]
-			// if (band === undefined) continue
-			// seeds.push(r)
-
-			if math.Abs(math.Abs(lat)-lowLatBand) <= latLeeway {
-				seeds = append(seeds, r)
-				if lat > 0 {
-					seedSupergroup[r] = 0
-				} else {
-					seedSupergroup[r] = 1
+			compID++
+			landComp[j][i] = compID
+			lat0 := oceanCellLat(j)
+			minL, maxL := lat0, lat0
+			queue = queue[:0]
+			queue = append(queue, cell{j, i})
+			for head := 0; head < len(queue); head++ {
+				cur := queue[head]
+				latC := oceanCellLat(cur.j)
+				if latC < minL {
+					minL = latC
 				}
-			} else if math.Abs(math.Abs(lat)-highLatBand) <= latLeeway {
-				seeds = append(seeds, r)
-				if lat > 0 {
-					seedSupergroup[r] = 2
-				} else {
-					seedSupergroup[r] = 3
+				if latC > maxL {
+					maxL = latC
 				}
-			}
-		}
-	}
-
-	// assign every region to the closest seed, accounting for obstacles (where land is an obstacle)
-	// a bunch of regions assigned to the same seed are called a group
-	groups := m.bfsMetaVoronoi(seeds, func(r int) bool { return elevs[r] <= 0 }, true)
-	outRegs := make([]int, 0, 8)
-
-	// merge groups that are touching
-	for r, rgr := range groups {
-		if rgr == -1 || elevs[r] > 0 {
-			continue
-		}
-		for _, sr := range m.SphereMesh.R_circulate_r(outRegs, r) {
-			sgr := groups[sr]
-			if sgr == -1 || rgr == sgr || seedSupergroup[rgr] != seedSupergroup[sgr] {
-				continue // if r and sr are in different "bands", aka supergroups, do not merge them
-			}
-			// assign all regions belonging to the same group as sr, to the same group as r
-			chunkProcessor := func(start, end int) {
-				for i := start; i < end; i++ {
-					if groups[i] == sgr {
-						groups[i] = rgr
+				// 4-connected neighbors with longitude wrap.
+				nbs := [4]cell{
+					{cur.j - 1, cur.i},
+					{cur.j + 1, cur.i},
+					{cur.j, (cur.i - 1 + oceanGridLon) % oceanGridLon},
+					{cur.j, (cur.i + 1) % oceanGridLon},
+				}
+				for _, nb := range nbs {
+					if nb.j < 0 || nb.j >= oceanGridLat {
+						continue
+					}
+					if !isOcean[nb.j][nb.i] && landComp[nb.j][nb.i] == 0 {
+						landComp[nb.j][nb.i] = compID
+						queue = append(queue, nb)
 					}
 				}
 			}
-			if useGoRoutines {
-				// use goroutines
-				various.KickOffChunkWorkers(len(groups), chunkProcessor)
-			} else {
-				// do not use goroutines
-				chunkProcessor(0, len(groups))
+			compMinLat[compID] = minL
+			compMaxLat[compID] = maxL
+		}
+	}
+
+	// Check if there is an open circumpolar ocean channel in the mid/subpolar westerly
+	// belt (~45°..68°, i.e. rows 9..18 in SH and 54..63 in NH — excluding the Arctic Ocean
+	// polar cap north of 70°N so northern continents are not misclassified as open channels).
+	hasSouthernChannel := hasCircumpolarOceanChannel(&isOcean, 8, 19)
+	hasNorthernChannel := hasCircumpolarOceanChannel(&isOcean, oceanGridLat-19, oceanGridLat-8)
+
+	var psi [oceanGridLat][oceanGridLon]float64
+	const accStreamVal = 1.85
+	for j := 0; j < oceanGridLat; j++ {
+		for i := 0; i < oceanGridLon; i++ {
+			if isOcean[j][i] {
+				continue
+			}
+			cid := landComp[j][i]
+			if hasSouthernChannel && compMaxLat[cid] < -55.0 {
+				// Southern polar continent (e.g. Antarctica): psi > 0 drives eastward ACC
+				// (u = -dpsi/dy > 0) northward of the polar continent.
+				psi[j][i] = accStreamVal
+			} else if hasNorthernChannel && compMinLat[cid] > 55.0 {
+				psi[j][i] = -accStreamVal
 			}
 		}
 	}
 
-	// determine how close each region is to the edge of its group
-	distFromEdge := initRegionSlice(m.SphereMesh.NumRegions)
-
-	frontier := make([]int, 0, m.SphereMesh.NumRegions)
-	groupmates := make([][]int, m.SphereMesh.NumRegions)
-	for r, g := range groups {
-		if g != -1 {
-			groupmates[g] = append(groupmates[g], r)
+	// 3. Precompute metric terms and wind-stress curl = -d(tau_u)/dy on each latitude band.
+	const (
+		dyRad    = math.Pi / float64(oceanGridLat) // 2.5° in radians
+		rDrag    = 0.095                           // Rayleigh friction scale (delta_S = r/beta ~ 6°)
+		sorOmega = 1.45
+		sorIters = 180
+	)
+	var cosLat, dxRad, beta, curlTau [oceanGridLat]float64
+	for j := 0; j < oceanGridLat; j++ {
+		lat := oceanCellLat(j)
+		c := math.Cos(various.DegToRad(lat))
+		if c < 0.14 {
+			c = 0.14
 		}
+		cosLat[j] = c
+		dxRad[j] = dyRad * c
+		beta[j] = c
+
+		// Central difference curl(tau) = -d(tau_u)/dy.
+		latN := math.Min(89.5, lat+1.25)
+		latS := math.Max(-89.5, lat-1.25)
+		dTauDy := (oceanWindStressU(latN) - oceanWindStressU(latS)) / various.DegToRad(latN-latS)
+		curlTau[j] = -dTauDy
 	}
 
-	for _, seed := range seeds {
-		frontier = frontier[:0]
-		groupmatesForSeed := groupmates[seed]
-		for _, r := range groupmatesForSeed {
-			for _, nr := range m.SphereMesh.R_circulate_r(outRegs, r) {
-				if groups[nr] != groups[r] {
-					frontier = append(frontier, r)
-					distFromEdge[r] = 0
-					break
-				}
-			}
-		}
+	// 4. Solve Stommel PDE via east-to-west SOR (strict M-matrix: unconditional stability).
+	//    r*(psi_xx + psi_yy) + beta*(psi_{i+1} - psi_i)/dx = curl(tau)
+	invDy2 := 1.0 / (dyRad * dyRad)
+	for iter := 0; iter < sorIters; iter++ {
+		for j := 1; j < oceanGridLat-1; j++ {
+			dx := dxRad[j]
+			invDx2 := 1.0 / (dx * dx)
+			cEast := rDrag*invDx2 + beta[j]/dx
+			cWest := rDrag * invDx2
+			cMerid := rDrag * invDy2
+			denom := cEast + cWest + 2.0*cMerid
+			rhs := curlTau[j]
 
-		for fidx := 0; fidx < len(frontier); fidx++ {
-			curr := frontier[fidx]
-			// frontier = frontier[1:]
-			for _, nr := range m.SphereMesh.R_circulate_r(outRegs, curr) {
-				if distFromEdge[nr] < 0 {
-					distFromEdge[nr] = 9999
-				}
-				if distFromEdge[nr] <= distFromEdge[curr]+1 {
+			// Sweep east-to-west so Sverdrup balance propagates rapidly along Rossby waves.
+			for i := oceanGridLon - 1; i >= 0; i-- {
+				if !isOcean[j][i] {
 					continue
 				}
-				distFromEdge[nr] = distFromEdge[curr] + 1
-				frontier = append(frontier, nr)
+				iE := (i + 1) % oceanGridLon
+				iW := (i - 1 + oceanGridLon) % oceanGridLon
+				num := cEast*psi[j][iE] + cWest*psi[j][iW] + cMerid*(psi[j+1][i]+psi[j-1][i]) - rhs
+				psiNew := num / denom
+				psi[j][i] += sorOmega * (psiNew - psi[j][i])
 			}
 		}
+	}
 
-		// assign current vectors
-		var maxDist int
-		for _, r := range groupmatesForSeed {
-			if distFromEdge[r] > maxDist {
-				maxDist = distFromEdge[r]
+	// 5. Derive non-divergent velocity u = -dpsi/dy, v = +dpsi/dx on ocean cells.
+	var uGrid, vGrid [oceanGridLat][oceanGridLon]float64
+	const velNorm = 1.0 / 8.5 // Maps western boundary jets to ~1.0..1.6, interior to ~0.25..0.55
+	const maxVel = 1.85
+	for j := 1; j < oceanGridLat-1; j++ {
+		inv2Dx := 1.0 / (2.0 * dxRad[j])
+		inv2Dy := 1.0 / (2.0 * dyRad)
+		for i := 0; i < oceanGridLon; i++ {
+			if !isOcean[j][i] {
+				continue
 			}
+			iE := (i + 1) % oceanGridLon
+			iW := (i - 1 + oceanGridLon) % oceanGridLon
+			u := -(psi[j+1][i] - psi[j-1][i]) * inv2Dy * velNorm
+			v := (psi[j][iE] - psi[j][iW]) * inv2Dx * velNorm
+			if spd := math.Hypot(u, v); spd > maxVel {
+				s := maxVel / spd
+				u *= s
+				v *= s
+			}
+			uGrid[j][i] = u
+			vGrid[j][i] = v
 		}
+	}
 
-		chunkProcessor := func(start, end int) {
-			outRegs := make([]int, 0, 8)
-			for idx := start; idx < end; idx++ {
-				r := groupmatesForSeed[idx]
-				var inwardDirRaw [2]float64
-				for _, nr := range m.SphereMesh.R_circulate_r(outRegs, r) {
-					// if this neighbor has a smaller distance to edge, or belongs to a different gyre, the inward dir points away from it (so we add dirFromTo(nr, r), aka the dir away from nr)
-					if groups[nr] != groups[r] {
-						inwardDirRaw = various.Add2(inwardDirRaw, m.DirVecFromToRegs(nr, r))
-					} else if distFromEdge[nr] < distFromEdge[r] {
-						inwardDirRaw = various.Add2(inwardDirRaw, m.DirVecFromToRegs(nr, r))
-					} else if distFromEdge[nr] == distFromEdge[r] {
-						continue
-					} else {
-						// if the neighbor has a larger dist to the edge, the inward dir points towards it
-						inwardDirRaw = various.Add2(inwardDirRaw, m.DirVecFromToRegs(r, nr))
+	// 6. Solve steady-state Sea Surface Temperature (SST) advection-diffusion-relaxation
+	//    on the 144×72 ocean grid, including eastern-boundary coastal upwelling cooling.
+	const (
+		earthRadiusKm = 6371.0
+		dyKm          = earthRadiusKm * dyRad // ~278 km
+		relaxLengthKm = 5200.0                // Thermal equilibration scale for |u|=1
+		kappaOceanKm  = 110.0                 // Lateral eddy mixing length
+		sstIters      = 120
+	)
+	var tEq [oceanGridLat]float64
+	var sstGrid [oceanGridLat][oceanGridLon]float64
+	var sstTarget [oceanGridLat][oceanGridLon]float64
+	for j := 0; j < oceanGridLat; j++ {
+		lat := oceanCellLat(j)
+		eq := GetMeanAnnualTemp(lat)
+		tEq[j] = eq
+		absLat := math.Abs(lat)
+		hemiSign := 1.0
+		if lat < 0 {
+			hemiSign = -1.0
+		}
+		for i := 0; i < oceanGridLon; i++ {
+			sstGrid[j][i] = eq
+			target := eq
+			if isOcean[j][i] && absLat >= 8.0 && absLat <= 35.0 {
+				// Eastern boundary upwelling: cold deep water rises along subtropical
+				// continental west coasts (8°..35°) when equatorward eastern-boundary
+				// currents and trade winds push surface water offshore (Humboldt,
+				// Benguela, California, Canary).
+				iE1 := (i + 1) % oceanGridLon
+				iE2 := (i + 2) % oceanGridLon
+				nearEastLand := !isOcean[j][iE1] || !isOcean[j][iE2]
+				if nearEastLand && vGrid[j][i]*hemiSign <= 0.05 {
+					bell := math.Exp(-math.Pow((absLat-20.5)/9.5, 2))
+					coastW := 1.0
+					if isOcean[j][iE1] {
+						coastW = 0.55
+					}
+					target -= 4.2 * bell * coastW
+				}
+			}
+			sstTarget[j][i] = target
+		}
+	}
+
+	const gammaOcean = 1.0 / relaxLengthKm
+	for iter := 0; iter < sstIters; iter++ {
+		for j := 1; j < oceanGridLat-1; j++ {
+			lat := oceanCellLat(j)
+			absLat := math.Abs(lat)
+			hemiSign := 1.0
+			if lat < 0 {
+				hemiSign = -1.0
+			}
+			// Warm-core mid-latitude subtropical extensions (North Atlantic Drift,
+			// North Pacific Drift) slant poleward via inertial western-boundary overshoot
+			// & thermohaline/eddy heat transport across 30°..62° (only where the eastward
+			// drift is already warm, so cold subpolar currents like Labrador & Oyashio
+			// stay equatorward and cool, and tapered to zero in open circumpolar channels).
+			polewardDriftFactor := 0.0
+			inCircumpolarBand := (lat < -46.0 && hasSouthernChannel) || (lat > 46.0 && hasNorthernChannel)
+			if !inCircumpolarBand && absLat >= 28.0 && absLat <= 64.0 {
+				polewardDriftFactor = 0.72 * math.Exp(-math.Pow((absLat-46.0)/14.5, 2))
+			}
+
+			dxKm := dyKm * cosLat[j]
+			diffX := kappaOceanKm / (dxKm * dxKm)
+			diffY := kappaOceanKm / (dyKm * dyKm)
+			for i := 0; i < oceanGridLon; i++ {
+				if !isOcean[j][i] {
+					continue
+				}
+				u := uGrid[j][i]
+				v := vGrid[j][i]
+				iE := (i + 1) % oceanGridLon
+				iW := (i - 1 + oceanGridLon) % oceanGridLon
+				// Warm eastward mid-latitude jets deflect poleward toward eastern basin coasts;
+				// cold subpolar waters (Labrador / Oyashio) do not.
+				if u > 0 && polewardDriftFactor > 0 {
+					upwindWarm := sstGrid[j][iW] - tEq[j]
+					if upwindWarm > 0.2 {
+						warmWeight := math.Min(1.0, upwindWarm/2.5)
+						v += polewardDriftFactor * warmWeight * hemiSign * u
 					}
 				}
-				// normalize inward dir
-				inwardDir := various.Normal2(inwardDirRaw)
 
-				clockwise := seedSupergroup[seed] == 1 || seedSupergroup[seed] == 2
-				// since currents at gyre edges are a mess, we'll decrease their magnitude
-				// map.r_currents[r] = setMagnitude(perpendicular, 2*(1-distFromEdge[r]/maxDist))
-				if clockwise {
-					r_currents[r][0] = -inwardDir[1]
-					r_currents[r][1] = inwardDir[0]
-				} else {
-					r_currents[r][0] = inwardDir[1]
-					r_currents[r][1] = -inwardDir[0]
+				num := gammaOcean * sstTarget[j][i]
+				den := gammaOcean
+
+				// Upwind zonal advection + ocean-only lateral diffusion.
+				if isOcean[j][iW] {
+					w := diffX
+					if u > 0 {
+						w += u / dxKm
+					}
+					num += w * sstGrid[j][iW]
+					den += w
 				}
-				// if(distFromEdge[r] === 0) map.r_currents[r] = setMagnitude(perpendicular, 0.4)
+				if isOcean[j][iE] {
+					w := diffX
+					if u < 0 {
+						w += -u / dxKm
+					}
+					num += w * sstGrid[j][iE]
+					den += w
+				}
+				// Upwind meridional advection + ocean-only lateral diffusion.
+				if isOcean[j-1][i] {
+					w := diffY
+					if v > 0 {
+						w += v / dyKm
+					}
+					num += w * sstGrid[j-1][i]
+					den += w
+				}
+				if isOcean[j+1][i] {
+					w := diffY
+					if v < 0 {
+						w += -v / dyKm
+					}
+					num += w * sstGrid[j+1][i]
+					den += w
+				}
+				sstGrid[j][i] = num / den
 			}
-		}
-		if useGoRoutines {
-			various.KickOffChunkWorkers(len(groupmatesForSeed), chunkProcessor)
-		} else {
-			chunkProcessor(0, len(groupmatesForSeed))
 		}
 	}
 
-	// TODO: Create a proper solution for ocean current vectors that
-	// doesn't affect vectors on land.
-	for i := 0; i < 4; i++ {
-		m.RegionToOceanVec = m.interpolateWindVecs(r_currents, 1)
-		// Reset all vectors that are not in the ocean
-		for r := 0; r < m.SphereMesh.NumRegions; r++ {
-			if elevs[r] >= 0 {
-				m.RegionToOceanVec[r][0] = 0.0
-				m.RegionToOceanVec[r][1] = 0.0
+	// Clamp SST anomalies to physically realistic bounds ([-8°C, +8°C]).
+	// Sea-ice latitudes (tEq < -1°C) insulate the ocean from the atmosphere, so we damp
+	// the advected atmospheric anomaly smoothly toward 0°C rather than letting the -1.8°C
+	// seawater freezing floor create an artificial warm anomaly over polar ice sheets.
+	var sstAnom [oceanGridLat][oceanGridLon]float64
+	for j := 0; j < oceanGridLat; j++ {
+		eq := tEq[j]
+		// Smooth open-water factor: 1.0 when eq >= +2°C, tapering to 0.0 below -2°C (sea ice).
+		openWater := (eq + 2.0) / 4.0
+		if openWater < 0 {
+			openWater = 0
+		} else if openWater > 1 {
+			openWater = 1
+		}
+		for i := 0; i < oceanGridLon; i++ {
+			if !isOcean[j][i] {
+				continue
+			}
+			anom := sstGrid[j][i] - eq
+			if anom > 8.0 {
+				anom = 8.0
+			} else if anom < -8.0 {
+				anom = -8.0
+			}
+			tFinal := eq + anom
+			if tFinal < -1.8 {
+				tFinal = -1.8
+			}
+			sstGrid[j][i] = tFinal
+			sstAnom[j][i] = anom * openWater
+		}
+	}
+
+	// 7. Advect marine SST anomalies across oceans and inland along prevailing surface
+	//    winds. Over ocean cells the marine boundary layer equilibrates smoothly toward
+	//    sstAnom (L_marine ~ 650 km) so warm Atlantic air isn't instantly erased by narrow
+	//    marginal seas (English Channel / North Sea); over land it decays toward 0°C
+	//    over ~1700 km so maritime warmth penetrates across Western Europe & Pacific NW
+	//    while continental interiors remain neutral.
+	const (
+		marineRelaxKm = 700.0
+		landRelaxKm   = 2100.0
+		kappaLandKm   = 140.0
+		airIters      = 90
+	)
+	var airAnom [oceanGridLat][oceanGridLon]float64
+	for j := 0; j < oceanGridLat; j++ {
+		for i := 0; i < oceanGridLon; i++ {
+			if isOcean[j][i] {
+				airAnom[j][i] = sstAnom[j][i]
 			}
 		}
-		r_currents = m.RegionToOceanVec
 	}
+
+	var windU, windV [oceanGridLat][oceanGridLon]float64
+	for j := 0; j < oceanGridLat; j++ {
+		lat := oceanCellLat(j)
+		for i := 0; i < oceanGridLon; i++ {
+			w := getGlobalWindVectorAt(lat, oceanCellLon(i))
+			mag := math.Hypot(w[0], w[1])
+			if mag > 1e-6 {
+				windU[j][i] = w[0] / mag
+				windV[j][i] = w[1] / mag
+			}
+		}
+	}
+
+	const gammaMarine = 1.0 / marineRelaxKm
+	const gammaLand = 1.0 / landRelaxKm
+	for iter := 0; iter < airIters; iter++ {
+		for j := 1; j < oceanGridLat-1; j++ {
+			dxKm := dyKm * cosLat[j]
+			diffX := kappaLandKm / (dxKm * dxKm)
+			diffY := kappaLandKm / (dyKm * dyKm)
+			for i := 0; i < oceanGridLon; i++ {
+				wu := windU[j][i]
+				wv := windV[j][i]
+				iE := (i + 1) % oceanGridLon
+				iW := (i - 1 + oceanGridLon) % oceanGridLon
+
+				var num, den float64
+				if isOcean[j][i] {
+					num = gammaMarine * sstAnom[j][i]
+					den = gammaMarine
+				} else {
+					num = 0.0 // Relaxes toward 0°C anomaly deep inland.
+					den = gammaLand
+				}
+
+				wW := diffX
+				if wu > 0 {
+					wW += wu / dxKm
+				}
+				num += wW * airAnom[j][iW]
+				den += wW
+
+				wE := diffX
+				if wu < 0 {
+					wE += -wu / dxKm
+				}
+				num += wE * airAnom[j][iE]
+				den += wE
+
+				wS := diffY
+				if wv > 0 {
+					wS += wv / dyKm
+				}
+				num += wS * airAnom[j-1][i]
+				den += wS
+
+				wN := diffY
+				if wv < 0 {
+					wN += -wv / dyKm
+				}
+				num += wN * airAnom[j+1][i]
+				den += wN
+
+				airAnom[j][i] = num / den
+			}
+		}
+	}
+
+	// 8. Bilinearly interpolate ocean currents, SST, and temperature anomaly back onto
+	//    all Voronoi regions (masked cleanly to ocean vs land).
+	if len(m.RegionToOceanVec) != numRegions {
+		m.RegionToOceanVec = make([][2]float64, numRegions)
+	}
+	if len(m.OceanTemperature) != numRegions {
+		m.OceanTemperature = make([]float64, numRegions)
+	}
+	if len(m.TempAnomaly) != numRegions {
+		m.TempAnomaly = make([]float64, numRegions)
+	}
+	if len(m.AirTemperature) != numRegions {
+		m.AirTemperature = make([]float64, numRegions)
+	}
+
+	various.KickOffChunkWorkers(numRegions, func(start, end int) {
+		for r := start; r < end; r++ {
+			lat, lon := m.LatLon[r][0], m.LatLon[r][1]
+			if elevs[r] <= 0 {
+				u := sampleOceanGridMasked(&uGrid, &isOcean, lat, lon, 0)
+				v := sampleOceanGridMasked(&vGrid, &isOcean, lat, lon, 0)
+				m.RegionToOceanVec[r] = [2]float64{u, v}
+				tSST := sampleOceanGridMasked(&sstGrid, &isOcean, lat, lon, GetMeanAnnualTemp(lat))
+				m.OceanTemperature[r] = tSST
+				m.TempAnomaly[r] = sampleOceanGridMasked(&sstAnom, &isOcean, lat, lon, 0)
+			} else {
+				m.RegionToOceanVec[r] = [2]float64{0, 0}
+				m.OceanTemperature[r] = 0
+				m.TempAnomaly[r] = sampleOceanGrid(&airAnom, lat, lon)
+			}
+			m.AirTemperature[r] = m.GetRegTemperature(r)
+		}
+	})
 }
 
-// bfsMetaVoronoi is similar to distanceField, but instead of returning the distance to the closest seed, it returns the seed that is closest to the region.
-// TODO: Optimize, fix, maybe replace.
-func (m *BaseObject) bfsMetaVoronoi(seeds []int, includeCondition func(int) bool, forceIncludeIsolatedRegions bool) []int {
-	// Reset the random number generator.
-	m.ResetRand()
-	rGroup := initRegionSlice(m.SphereMesh.NumRegions)
-	isSeed := make([]bool, m.SphereMesh.NumRegions)
-	for _, seed := range seeds {
-		isSeed[seed] = true
+func latLonToOceanCell(lat, lon float64) (j, i int) {
+	j = int((lat + 90.0) / 180.0 * oceanGridLat)
+	if j < 0 {
+		j = 0
+	} else if j >= oceanGridLat {
+		j = oceanGridLat - 1
 	}
+	lonNorm := math.Mod(lon+180.0, 360.0)
+	if lonNorm < 0 {
+		lonNorm += 360.0
+	}
+	i = int(lonNorm / 360.0 * oceanGridLon)
+	if i >= oceanGridLon {
+		i = oceanGridLon - 1
+	}
+	return j, i
+}
 
+func oceanCellLat(j int) float64 {
+	return -90.0 + (float64(j)+0.5)*(180.0/oceanGridLat)
+}
+
+func oceanCellLon(i int) float64 {
+	return -180.0 + (float64(i)+0.5)*(360.0/oceanGridLon)
+}
+
+// hasCircumpolarOceanChannel checks whether an uninterrupted ocean path wraps all
+// 360° in longitude within latitude row range [jStart, jEnd).
+func hasCircumpolarOceanChannel(isOcean *[oceanGridLat][oceanGridLon]bool, jStart, jEnd int) bool {
+	if jStart < 0 {
+		jStart = 0
+	}
+	if jEnd > oceanGridLat {
+		jEnd = oceanGridLat
+	}
+	var visited [oceanGridLat][oceanGridLon]bool
+	type node struct{ j, i int }
+	var queue []node
+	for j := jStart; j < jEnd; j++ {
+		if isOcean[j][0] {
+			visited[j][0] = true
+			queue = append(queue, node{j, 0})
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
+		if cur.i == oceanGridLon-1 {
+			return true
+		}
+		nbs := [4]node{
+			{cur.j - 1, cur.i},
+			{cur.j + 1, cur.i},
+			{cur.j, cur.i + 1},
+			{cur.j, cur.i - 1},
+		}
+		for _, nb := range nbs {
+			if nb.j < jStart || nb.j >= jEnd || nb.i < 0 || nb.i >= oceanGridLon {
+				continue
+			}
+			if isOcean[nb.j][nb.i] && !visited[nb.j][nb.i] {
+				visited[nb.j][nb.i] = true
+				queue = append(queue, nb)
+			}
+		}
+	}
+	return false
+}
+
+func sampleOceanGrid(grid *[oceanGridLat][oceanGridLon]float64, lat, lon float64) float64 {
+	fy := (lat+90.0)/(180.0/oceanGridLat) - 0.5
+	if fy < 0 {
+		fy = 0
+	} else if fy > float64(oceanGridLat-1) {
+		fy = float64(oceanGridLat - 1)
+	}
+	j0 := int(math.Floor(fy))
+	j1 := j0 + 1
+	if j1 >= oceanGridLat {
+		j1 = oceanGridLat - 1
+	}
+	ty := fy - float64(j0)
+
+	fx := (lon+180.0)/(360.0/oceanGridLon) - 0.5
+	fx = math.Mod(fx, float64(oceanGridLon))
+	if fx < 0 {
+		fx += float64(oceanGridLon)
+	}
+	i0 := int(math.Floor(fx)) % oceanGridLon
+	i1 := (i0 + 1) % oceanGridLon
+	tx := fx - math.Floor(fx)
+
+	v00 := grid[j0][i0]
+	v10 := grid[j0][i1]
+	v01 := grid[j1][i0]
+	v11 := grid[j1][i1]
+	return (1-ty)*((1-tx)*v00+tx*v10) + ty*((1-tx)*v01+tx*v11)
+}
+
+func sampleOceanGridMasked(grid *[oceanGridLat][oceanGridLon]float64, mask *[oceanGridLat][oceanGridLon]bool, lat, lon, fallback float64) float64 {
+	fy := (lat+90.0)/(180.0/oceanGridLat) - 0.5
+	if fy < 0 {
+		fy = 0
+	} else if fy > float64(oceanGridLat-1) {
+		fy = float64(oceanGridLat - 1)
+	}
+	j0 := int(math.Floor(fy))
+	j1 := j0 + 1
+	if j1 >= oceanGridLat {
+		j1 = oceanGridLat - 1
+	}
+	ty := fy - float64(j0)
+
+	fx := (lon+180.0)/(360.0/oceanGridLon) - 0.5
+	fx = math.Mod(fx, float64(oceanGridLon))
+	if fx < 0 {
+		fx += float64(oceanGridLon)
+	}
+	i0 := int(math.Floor(fx)) % oceanGridLon
+	i1 := (i0 + 1) % oceanGridLon
+	tx := fx - math.Floor(fx)
+
+	var wSum, vSum float64
+	add := func(j, i int, w float64) {
+		if mask[j][i] {
+			wSum += w
+			vSum += w * grid[j][i]
+		}
+	}
+	add(j0, i0, (1-ty)*(1-tx))
+	add(j0, i1, (1-ty)*tx)
+	add(j1, i0, ty*(1-tx))
+	add(j1, i1, ty*tx)
+	if wSum > 0 {
+		return vSum / wSum
+	}
+	return fallback
+}
+
+// bfsMetaVoronoi partitions regions matching includeCondition by assigning each
+// to the closest seed via randomized breadth-first search.
+func (m *BaseObject) bfsMetaVoronoi(seeds []int, includeCondition func(int) bool, forceIncludeIsolatedRegions bool) []int {
+	m.ResetRand()
 	mesh := m.SphereMesh
 	numRegions := mesh.NumRegions
+	rGroup := initRegionSlice(numRegions)
 
-	// Initialize the queue for the breadth first search with
-	// the seed regions.
 	queue := make([]int, len(seeds), numRegions)
 	for i, r := range seeds {
 		queue[i] = r
 		rGroup[r] = r
 	}
 
-	// Allocate a slice for the output of mesh.R_circulate_r.
 	outRegs := make([]int, 0, 6)
-
-	// Random search adapted from breadth first search.
-	// TODO: Improve the queue. Currently this is growing unchecked.
 	for queueOut := 0; queueOut < len(queue); queueOut++ {
 		pos := queueOut + m.Rand.Intn(len(queue)-queueOut)
 		currentReg := queue[pos]
@@ -783,18 +672,14 @@ func (m *BaseObject) bfsMetaVoronoi(seeds []int, includeCondition func(int) bool
 			if rGroup[nbReg] >= 0 || !includeCondition(nbReg) {
 				continue
 			}
-
-			// Grow the assigned region to the current region.
 			rGroup[nbReg] = rGroup[currentReg]
 			queue = append(queue, nbReg)
 		}
 
-		// If we have consumed over 1000000 elements in the queue,
-		// we reset the queue to the remaining elements.
 		if queueOut > 10000 {
-			n := copy(queue, queue[queueOut:])
+			n := copy(queue, queue[queueOut+1:])
 			queue = queue[:n]
-			queueOut = 0
+			queueOut = -1
 		}
 	}
 	return rGroup
@@ -802,4 +687,49 @@ func (m *BaseObject) bfsMetaVoronoi(seeds []int, includeCondition func(int) bool
 
 func (m *Geo) getPreviousNeighbor(outregs []int, r int, vec [2]float64) int {
 	return m.GetClosestNeighbor(outregs, r, [2]float64{-vec[0], -vec[1]})
+}
+
+// CalcCurrentPressure computes the net inflow/outflow divergence of ocean
+// current vectors for every ocean region.
+func (m *Geo) CalcCurrentPressure(currentVecs [][2]float64) []float64 {
+	numRegions := m.SphereMesh.NumRegions
+	elevs := m.Elevation.GetValues()
+	pressure := make([]float64, numRegions)
+
+	various.KickOffChunkWorkers(numRegions, func(start, end int) {
+		outRegs := make([]int, 0, 8)
+		for reg := start; reg < end; reg++ {
+			if elevs[reg] > 0 {
+				continue
+			}
+			rLat, rLon := m.LatLon[reg][0], m.LatLon[reg][1]
+			regVec := currentVecs[reg]
+			regLen := various.Len2(regVec)
+			var regNorm [2]float64
+			if regLen > 0 {
+				regNorm = [2]float64{regVec[0] / regLen, regVec[1] / regLen}
+			}
+			var p float64
+			for _, nb := range m.SphereMesh.R_circulate_r(outRegs, reg) {
+				if elevs[nb] > 0 {
+					continue
+				}
+				nLat, nLon := m.LatLon[nb][0], m.LatLon[nb][1]
+				if nbVec := currentVecs[nb]; nbVec != ([2]float64{}) {
+					dirNbToReg := various.Normalize2(various.CalcVecFromLatLong(nLat, nLon, rLat, rLon))
+					if dot := various.Dot2(dirNbToReg, various.Normalize2(nbVec)); dot > 0 {
+						p += dot * various.Len2(nbVec)
+					}
+				}
+				if regLen > 0 {
+					dirRegToNb := various.Normalize2(various.CalcVecFromLatLong(rLat, rLon, nLat, nLon))
+					if dot := various.Dot2(dirRegToNb, regNorm); dot > 0 {
+						p -= dot * regLen
+					}
+				}
+			}
+			pressure[reg] = p
+		}
+	})
+	return pressure
 }
