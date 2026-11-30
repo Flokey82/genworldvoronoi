@@ -34,9 +34,12 @@ var BuiltinEffectOps = map[string]bool{
 	"kill_person":          true,
 	"imprison_person":      true,
 	"release_person":       true,
-	"steal_artifact":       true,
-	"record_grudge":        true,
-	"schedule_followup":    true,
+	"steal_artifact":        true,
+	"record_grudge":         true,
+	"marry_person":          true,
+	"set_obsession":         true,
+	"flip_obsession_to_hate": true,
+	"schedule_followup":     true,
 }
 
 // BuiltinPredicates lists all built-in condition predicates natively supported by civ2.
@@ -60,6 +63,9 @@ var BuiltinPredicates = map[string]bool{
 	"target_min_stress":   true,
 	"actor_has_grudge":    true,
 	"actor_has_vow":       true,
+	"actor_has_obsession": true,
+	"actor_is_single":     true,
+	"target_is_single":    true,
 	"city_has_role":       true,
 	"culture_has_fungi":   true,
 }

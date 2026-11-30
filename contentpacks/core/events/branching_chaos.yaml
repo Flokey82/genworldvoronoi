@@ -379,3 +379,114 @@ events:
           - { op: add_stress, who: actor, delta: 22, reason: "face-planting in front of the entire court" }
         text:
           - "On a dazzling clear afternoon in {city.name}, {actor.name}'s saddle girth snapped at full gallop, pitching them headfirst into a water trough while {target.name} laughed from the stands!"
+
+  - id: core.obsessed_suitor_spiral
+    title: Shadows Beneath the Balcony
+    weight: 20
+    cooldown_years: 10
+    drama_weight: 8.7
+    tags: [romance, obsession, drama]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          has_status_any: [lovesick_obsessed]
+      target:
+        kind: person
+        from: actor.rival
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: obsession_turns_to_hatred
+        weight: 50
+        event_type: scandal
+        tone: tragic
+        modifiers:
+          - { if: "actor.trait:Wrathful", mult: 2.0 }
+          - { if: "actor.trait:Proud", mult: 1.8 }
+        effects:
+          - { op: flip_obsession_to_hate, who: actor, target: target, reason: "barring the doors against their obsessive devotion" }
+          - { op: damage_reputation, who: actor, amount: moderate }
+        text:
+          - "After {target.name} ordered guards to drive {actor.name} away from their gate in {city.name}, {actor.name}'s feverish obsession snapped overnight into cold, murderous hatred!"
+
+      - id: miraculous_reconciliation
+        weight: 25
+        event_type: marriage
+        tone: heartwarming
+        when:
+          - { check: actor_is_single }
+          - { check: target_is_single }
+        effects:
+          - { op: marry_person, who: actor, target: target }
+          - { op: boost_reputation, who: actor, amount: light }
+        text:
+          - "Against all odds in {city.name}, {actor.name}'s relentless devotion finally softened {target.name}'s heart, turning a scandalous fixation into an unexpected wedding!"
+
+      - id: restraining_watch_order
+        weight: 25
+        fallback: true
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: remove_status, who: actor, tag: lovesick_obsessed }
+          - { op: add_status, who: actor, tag: wanted, label: "Barred from the Quarter", duration_years: 6 }
+          - { op: damage_reputation, who: actor, amount: moderate }
+        text:
+          - "Catching {actor.name} sketching portraits of {target.name} from a tree branch in {city.name}, the watch escorted {actor.name} across town and posted guards at the lane."
+
+  - id: core.kids_ridiculous_prank
+    title: Mischief in the Market Square
+    weight: 16
+    cooldown_years: 8
+    drama_weight: 7.9
+    tags: [childhood, humor, prank, artifact]
+    assign:
+      paint_color: "[color]"
+      victim_pet: "[animal]"
+      trinket_mat: "[material]"
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 6
+          max_age: 15
+      target:
+        kind: person
+        filter:
+          alive: true
+          min_age: 22
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: caught_red_handed_prank
+        weight: 50
+        event_type: scandal
+        tone: epic
+        modifiers:
+          - { if: "actor.trait:Careless", mult: 2.2 }
+          - { if: "target.trait:Paranoid", mult: 2.0 }
+        effects:
+          - { op: spawn_artifact, owner: actor, name: "Pilfered [paint_color:title] Keepsake", material: "[trinket_mat]", engraving: "Swiped from {target.name} during a brazen childhood prank in {city.name}" }
+          - { op: record_grudge, who: target, against: actor, reason: "dyed their prized [victim_pet] [paint_color] and swiped a keepsake", severity: 0.75 }
+          - { op: add_stress, who: target, delta: 22, reason: "being publicly humiliated by a grinning child's prank" }
+          - { op: damage_reputation, who: target, amount: light }
+        text:
+          - "Young {actor.name} dyed {target.name}'s prized [victim_pet] bright [paint_color] in {city.name} and bolted with a shiny [trinket_mat] keepsake — only to drop their cap on the way out, leaving {target.name} shaking with fury!"
+
+      - id: escaped_unseen_prank
+        weight: 50
+        event_type: rumor
+        tone: heartwarming
+        modifiers:
+          - { if: "actor.trait:Deceptive", mult: 2.0 }
+        effects:
+          - { op: spawn_artifact, owner: actor, name: "Stolen [trinket_mat:title] Bauble", material: "[trinket_mat]", engraving: "Nicknamed the Phantom Trophy of {city.name}" }
+          - { op: add_stress, who: actor, delta: -12, reason: "getting away with the prank of the century" }
+          - { op: add_stress, who: target, delta: 16, reason: "finding mud-frogs in their ceremonial boots with no culprit in sight" }
+        text:
+          - "Without leaving a single clue in {city.name}, young {actor.name} painted {target.name}'s [victim_pet] [paint_color], hid frogs in their boots, and escaped giggling with a pilfered [trinket_mat] bauble!"

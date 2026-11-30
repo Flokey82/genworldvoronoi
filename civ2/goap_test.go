@@ -265,4 +265,43 @@ actions:
 		}
 		t.Logf("Cross-pack GOAP discovery verified: coastal actor organically picked %s!", res.Actions[0].ID)
 	}
+
+	// 4. Verify Love -> Obsession -> Marriage/Hatred & Kids' Prank item theft + Grudge!
+	suitor, beloved := planner, cast[4]
+	suitor.Spouse, beloved.Spouse = nil, nil
+	ctxLove := c.makeGOAPContext(suitor, beloved, nil, city, map[string]string{}, nil)
+	c.applyStoryletEffect(contentpacks.EffectDef{
+		Op:     "set_obsession",
+		Params: map[string]any{"who": "actor", "target": "target", "kind": "Obsession", "reason": "moonlit infatuation"},
+	}, ctxLove, bundle, 0)
+	if !suitor.HasStatus("lovesick_obsessed", c.Geo.Calendar.GetYear()) || suitor.TopObsession() == nil {
+		t.Fatalf("expected suitor to gain lovesick_obsessed status & Obsession record")
+	}
+	c.applyStoryletEffect(contentpacks.EffectDef{
+		Op:     "flip_obsession_to_hate",
+		Params: map[string]any{"who": "actor", "target": "target", "reason": "mocked at court"},
+	}, ctxLove, bundle, 0)
+	if suitor.HasStatus("lovesick_obsessed", c.Geo.Calendar.GetYear()) || suitor.TopGrudge() == nil {
+		t.Fatalf("expected flip_obsession_to_hate to clear lovesick status and create a real Grudge")
+	}
+	c.applyStoryletEffect(contentpacks.EffectDef{
+		Op:     "marry_person",
+		Params: map[string]any{"who": "actor", "target": "target"},
+	}, ctxLove, bundle, 0)
+	if suitor.Spouse != beloved || beloved.Spouse != suitor {
+		t.Fatalf("expected marry_person to wed suitor and beloved")
+	}
+
+	// Kids' Prank storylet spawns a stolen keepsake item into the kid's Artifacts!
+	prankSt := bundle.StoryletsByID["core.kids_ridiculous_prank"]
+	if prankSt == nil {
+		t.Fatalf("expected core.kids_ridiculous_prank in core bundle")
+	}
+	prevArts := len(suitor.Artifacts)
+	prankCtx := c.makeGOAPContext(suitor, beloved, nil, city, map[string]string{}, nil)
+	prankCtx.Storylet = prankSt
+	c.executeStorylet(prankSt, prankCtx, bundle)
+	if len(suitor.Artifacts) <= prevArts {
+		t.Fatalf("expected kids prank storylet to place a stolen keepsake into actor's Artifacts")
+	}
 }

@@ -38,8 +38,12 @@ func (m *Civ) GetFitnessTradingTowns() func(int) float64 {
 	// TODO: Fix this.
 	// I think this function should avoid the penalty wrt.
 	// proximity to towns of other types.
+	elevs := m.Elevation.GetValues()
 	_, connecting := m.GetTradeRoutes()
 	return func(r int) float64 {
+		if elevs[r] <= 0 || m.Waterpool[r] > 0 {
+			return -1.0
+		}
 		return float64(len(connecting[r]))
 	}
 }

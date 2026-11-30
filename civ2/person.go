@@ -98,7 +98,73 @@ type Person struct {
 	UpbringingNotes []string       // Formative childhood, parenting & tutoring milestones
 	Statuses        []PersonStatus // Persistent tagged statuses/quirks added or removed by events (e.g. "lunatic_nudist", "disgraced")
 	Grudges         []Grudge       // Named personal grudges & slights (stolen goats, stolen artifacts, cruelty, betrayal) driving GOAP schemes
+	Obsessions      []Obsession    // Romantic crushes, fixations & obsessions that can bloom into marriage or flip into burning hate
 	upbringingStage int            // Tracks completed developmental milestones (ages 7, 11, 15, 18)
+}
+
+// Obsession tracks a character's intense romantic fixation ("Love" -> "Obsession" -> "Hatred")
+// toward another person, driving courtship GOAP plans, marriage, or dark heartbreak spirals.
+type Obsession struct {
+	TargetID   int     `json:"target_id"`
+	TargetName string  `json:"target_name"`
+	Kind       string  `json:"kind"` // "Love", "Obsession", "Hatred"
+	Reason     string  `json:"reason"`
+	Year       int64   `json:"year"`
+	Intensity  float64 `json:"intensity"` // 0..1
+}
+
+// SetObsession records or escalates a romantic fixation toward target.
+func (p *Person) SetObsession(target *Person, kind, reason string, year int64, intensity float64) {
+	if p == nil || target == nil || p == target {
+		return
+	}
+	if kind == "" {
+		kind = "Love"
+	}
+	if intensity <= 0 {
+		intensity = 0.6
+	}
+	for i := range p.Obsessions {
+		if p.Obsessions[i].TargetID == target.ID {
+			p.Obsessions[i].Kind = kind
+			if reason != "" {
+				p.Obsessions[i].Reason = reason
+			}
+			p.Obsessions[i].Year = year
+			p.Obsessions[i].Intensity = intensity
+			p.Obsessions[i].TargetName = target.Name()
+			return
+		}
+	}
+	p.Obsessions = append(p.Obsessions, Obsession{
+		TargetID:   target.ID,
+		TargetName: target.Name(),
+		Kind:       kind,
+		Reason:     reason,
+		Year:       year,
+		Intensity:  intensity,
+	})
+	if len(p.Obsessions) > 6 {
+		p.Obsessions = p.Obsessions[len(p.Obsessions)-6:]
+	}
+}
+
+// TopObsession returns p's strongest non-hatred romantic obsession (or nil).
+func (p *Person) TopObsession() *Obsession {
+	if p == nil || len(p.Obsessions) == 0 {
+		return nil
+	}
+	var best *Obsession
+	for i := range p.Obsessions {
+		o := &p.Obsessions[i]
+		if o.Kind == "Hatred" {
+			continue
+		}
+		if best == nil || o.Intensity > best.Intensity {
+			best = o
+		}
+	}
+	return best
 }
 
 // Grudge records a specific grievance held by a person against another individual

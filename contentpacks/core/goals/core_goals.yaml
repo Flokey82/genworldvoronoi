@@ -128,3 +128,29 @@ goals:
       - { if: "actor.trait:Brave", mult: 1.4 }
     motive_templates:
       - "vowing to recover stolen family treasure held by {target.name}"
+
+  - id: core.goal.win_beloved
+    title: Win the Heart of a Beloved
+    description: Pursue a consuming romantic fixation toward marriage — or heartbreak
+    priority: 15
+    drama_weight: 8.6
+    tags: [romance, obsession, court]
+    desired: [won_beloved]
+    target_role: beloved
+    actor_filter:
+      alive: true
+      min_age: 18
+      has_status_none: [imprisoned]
+    when:
+      - { check: actor_is_single }
+    assign:
+      gift_color: "[color]"
+      gift_mat: "[material]"
+    priority_modifiers:
+      - { if: "actor.has_obsession:true", mult: 3.0 }
+      - { if: "actor.status:lovesick_obsessed", mult: 2.6 }
+      - { if: "actor.trait:Gregarious", mult: 1.5 }
+      - { if: "actor.trait:Brave", mult: 1.3 }
+    motive_templates:
+      - "hopelessly smitten with {target.name} in {city.name}"
+      - "consumed by a burning fixation to win {target.name}'s hand"

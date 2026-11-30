@@ -13,7 +13,6 @@ import (
 	"github.com/Flokey82/genworldvoronoi/various"
 	"github.com/Flokey82/geoquad"
 	"github.com/Flokey82/go_gens/utils"
-	"github.com/Flokey82/go_gens/vectors"
 	"github.com/davvo/mercator"
 	"github.com/llgcode/draw2d/draw2dimg"
 	"github.com/mazznoer/colorgrad"
@@ -397,304 +396,74 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 	dest := image.NewRGBA(image.Rect(0, 0, tileSize, tileSize))
 	gc := draw2dimg.NewGraphicContext(dest)
 
-	// Get all regions that are within the tile bounds.
+	// Render per-pixel barycentric terrain relief, ridged alpine mountains, snowlines & ocean bathymetry!
+	// Falls back to Voronoi polygon fill if no triangles intersect the tile.
+	reliefSurf := m.renderReliefTerrainTile(
+		dest, x, y, zoom, displayMode,
+		drawLakes, drawShadows, aspectShading,
+		colorFunc,
+		la1Margin, lo1Margin, la2Margin, lo2Margin, lo1, lo2, dx, dy2,
+		isLatLonInBounds,
+	)
+	reliefRendered := reliefSurf != nil
+
+	// Get all regions that are within the tile bounds (needed for Voronoi fallback or vector overlays).
 	var inQuadTreeRegs []int
-	qds := mesh.RegQuadTree.FindPointsInRect(geoquad.Rect{
-		MinLat: la1Margin,
-		MaxLat: la2Margin,
-		MinLon: lo1Margin,
-		MaxLon: lo2Margin,
-	})
-	for _, qd := range qds {
-		inQuadTreeRegs = append(inQuadTreeRegs, qd.Data.(int))
-	}
-
-	// Draw the regions.
-	out_t := make([]int, 0, 6)
-	gc.SetLineWidth(1)
-
-	for _, i := range inQuadTreeRegs {
-		// rLat := m.LatLon[i][0]
-		rLon := mesh.LatLon[i][1]
-		// Draw the path that outlines the region.
-		var path [][2]float64
-		for _, j := range mesh.R_circulate_t(out_t, i) {
-			tLat := mesh.TriLatLon[j][0]
-			tLon := mesh.TriLatLon[j][1]
-
-			// Check if we have wrapped around the world.
-			if tLon-rLon > 120 {
-				tLon -= 360
-			} else if tLon-rLon < -120 {
-				tLon += 360
-			}
-
-			// Calculate the coordinates of the path point.
-			x, y := latLonToPixels(tLat, tLon, zoom)
-			path = append(path, [2]float64{(x - dx), (y - dy2)})
-		}
-
-		// Now check if the region we are looking at has wrapped around the world /
-		// +- 180 degrees. If so, we need to adjust the points in the path.
-		if lo1 < -175 && rLon > 175 {
-			for i := range path {
-				path[i][0] -= float64(sizeFromZoom(zoom))
-			}
-		} else if lo2 > 175 && rLon < -175 {
-			for i := range path {
-				path[i][0] += float64(sizeFromZoom(zoom))
-			}
-		}
-
-		// Calculate the color of the region.
-		col := colorFunc(i*step, 1.0)
-
-		// If the path is empty, we can skip it.
-		if len(path) == 0 {
-			continue
-		}
-
-		// Draw the path.
-		gc.SetStrokeColor(col)
-		gc.SetFillColor(col)
-		gc.BeginPath()
-		for i, p := range path {
-			if i == 0 {
-				gc.MoveTo(p[0], p[1])
-			} else {
-				gc.LineTo(p[0], p[1])
-			}
-		}
-		gc.Close()
-		gc.FillStroke()
-	}
-
-	if drawShadows {
-		// Get all triangles that are within the tile bounds.
-		var inQuadTreeTris []int
-		qds = m.TriQuadTree.FindPointsInRect(geoquad.Rect{
+	if !reliefRendered || vectorMode > 0 {
+		qds := mesh.RegQuadTree.FindPointsInRect(geoquad.Rect{
 			MinLat: la1Margin,
 			MaxLat: la2Margin,
 			MinLon: lo1Margin,
 			MaxLon: lo2Margin,
 		})
 		for _, qd := range qds {
-			inQuadTreeTris = append(inQuadTreeTris, qd.Data.(int))
+			inQuadTreeRegs = append(inQuadTreeRegs, qd.Data.(int))
 		}
+	}
 
-		// Set the global light direction (upper left when looking at the map)
-		lightDir := vectors.Vec3{X: -1.0, Y: 1.0, Z: 1.0}.Normalize()
-
-		// Set our initial line width.
+	if !reliefRendered {
+		out_t := make([]int, 0, 6)
 		gc.SetLineWidth(1)
 
-	Loop:
-		for _, i := range inQuadTreeTris {
-			// Hacky way to filter paths/triangles that wrap around the entire SVG.
-			triLat := m.TriLatLon[i][0]
-			triLon := m.TriLatLon[i][1]
-
-			// Check if we are within the tile with a small margin, taking
-			// into account that we might have wrapped around the world.
-			if !isLatLonInBounds(triLat, triLon) {
+		for _, i := range inQuadTreeRegs {
+			rLon := mesh.LatLon[i][1]
+			var path [][2]float64
+			for _, j := range mesh.R_circulate_t(out_t, i) {
+				tLat := mesh.TriLatLon[j][0]
+				tLon := mesh.TriLatLon[j][1]
+				if tLon-rLon > 120 {
+					tLon -= 360
+				} else if tLon-rLon < -120 {
+					tLon += 360
+				}
+				px, py := latLonToPixels(tLat, tLon, zoom)
+				path = append(path, [2]float64{(px - dx), (py - dy2)})
+			}
+			if lo1 < -175 && rLon > 175 {
+				for k := range path {
+					path[k][0] -= float64(sizeFromZoom(zoom))
+				}
+			} else if lo2 > 175 && rLon < -175 {
+				for k := range path {
+					path[k][0] += float64(sizeFromZoom(zoom))
+				}
+			}
+			col := colorFunc(i*step, 1.0)
+			if len(path) == 0 {
 				continue
 			}
-
-			// Draw the path that outlines the region.
-			var path [][2]float64
-			for _, j := range m.T_circulate_r(out_t, i) {
-				rLat := m.LatLon[j][0]
-				rLon := m.LatLon[j][1]
-
-				// Check if we the region is across the +/- 180 degrees longitude line
-				// compared to the triangle.
-				// In this case, the longitude is almost 360 degrees off, which means
-				// we need to adjust the longitude.
-				if rLon-triLon > 110 {
-					rLon -= 360
-				} else if rLon-triLon < -110 {
-					rLon += 360
-				}
-
-				// Calculate the coordinates of the path point.
-				x, y := latLonToPixels(rLat, rLon, zoom)
-				p := [2]float64{(x - dx), (y - dy2)}
-
-				// Check if we are way outside the tile.
-				if p[0] < -1000 || p[0] > 1000 || p[1] < -1000 || p[1] > 1000 {
-					continue Loop
-				}
-				path = append(path, p)
-			}
-
-			// Now check if the region we are looking at has wrapped around the world /
-			// +- 180 degrees. If so, we need to adjust the points in the path.
-			if lo1 < -175 && triLon > 175 {
-				for i := range path {
-					path[i][0] -= float64(sizeFromZoom(zoom))
-				}
-			} else if lo2 > 175 && triLon < -175 {
-				for i := range path {
-					path[i][0] += float64(sizeFromZoom(zoom))
-				}
-			}
-
-			// Get the 3 regions of the triangle.
-			regions := m.T_circulate_r(out_t, i)
-
-			// Get the normal of the triangle.
-			normal := m.RegTriNormal(i, regions)
-
-			// Now take the dot product of the slope and our global light
-			// direction to get the amount of light on the triangle.
-			diffuseShading := math.Max(0, vectors.Dot3(normal, lightDir))
-
-			// Brightness is the amount of light on the triangle.
-			var brightness float64
-
-			// If we have aspect shading enabled, calculate the aspect shading
-			// and mix it with the diffuse shading.
-			if aspectShading {
-				// Calculate the slope angle from the normal vector as
-				// a value between 0 and 1.
-				slope := math.Abs(math.Acos(normal.Y) / (math.Pi / 2))
-
-				// Get the azimuth of the light source vector3.
-				azimuth := math.Atan2(lightDir.Z, lightDir.X)
-
-				// Get the aspect of the triangle based on the normal vector.
-				aspect := math.Atan2(normal.Z, normal.X)
-
-				// Now calculate the aspect based shading.
-				aspectShading := math.Max(0, math.Cos(azimuth-aspect))
-
-				// Calculate the brightness of the triangle and mix
-				// brightness and shade based on the slope angle.
-				brightness = math.Min(1, math.Max(0, diffuseShading*(1-slope)+aspectShading*slope))
-			} else {
-				// Calculate the brightness of the triangle.
-				brightness = diffuseShading
-			}
-
-			// We have already the coordinates of all 3 regions, so we can just use them.
-
-			// We need to calculate the midpoint for each side of the triangle if one or two
-			// of the regions are below the sea level.
-			// We do this by calculating the intersection of the triangle segment
-			// with the sea level plane and then calculate the new midpoint for the triangle.
-			var midSides [3][2]float64
-
-			// Calculate the midpoints of each side of the triangle,
-			// given a possible intercept with the sea level plane.
-			// We need to do this for each side of the triangle where
-			// one of the regions is below the sea level.
-			var regsBelowSeaLevel [3]bool
-			var countBelowSeaLevel int
-			for j := 0; j < 3; j++ {
-				// Get the 2 regions of the triangle segment.
-				r1 := regions[j]
-				r2 := regions[(j+1)%3]
-				// Get the 2 points of the triangle segment.
-				x1, y1, z1 := path[j][0], path[j][1], elevs[r1]
-				x2, y2, z2 := path[(j+1)%3][0], path[(j+1)%3][1], elevs[r2]
-
-				if z1 <= 0 {
-					regsBelowSeaLevel[j] = true
-					countBelowSeaLevel++
-				}
-
-				// Check if we have a triangle segment that crosses the sea level plane.
-				if (z1 <= 0) != (z2 <= 0) {
-					// Calculate the intersection of the triangle segment with the sea level plane
-					// (when z becomes zero).
-					// We do this by calculating the ratio of the distance from the first point
-					// to the intersection point to the distance between the first and second point.
-					// We then use this ratio to calculate the coordinates of the intersection point.
-					ratio := math.Abs(z1) / (math.Abs(z1) + math.Abs(z2))
-					x := x1 + (x2-x1)*ratio
-					y := y1 + (y2-y1)*ratio
-
-					// Set the midpoint of the triangle segment to the intersection point.
-					midSides[j][0] = x
-					midSides[j][1] = y
+			gc.SetStrokeColor(col)
+			gc.SetFillColor(col)
+			gc.BeginPath()
+			for k, p := range path {
+				if k == 0 {
+					gc.MoveTo(p[0], p[1])
 				} else {
-					// If the triangle segment does not cross the sea level plane,
-					// we can just use the midpoint of the triangle segment.
-					midSides[j][0] = (x1 + x2) / 2
-					midSides[j][1] = (y1 + y2) / 2
+					gc.LineTo(p[0], p[1])
 				}
 			}
-
-			// Calculate the new midpoint of the triangle, which needs to be
-			// at sea level if one or two of the regions are below the sea level.
-			// - If one or two regions ar below the sea level, the midpoint of the triangle should
-			// be set at the midpoint between the two midpoints of the triangle segments that
-			// cross the sea level plane.
-			// - If all regions are above the sea level, the midpoint of the triangle should
-			// be set at the midpoint of the triangle.
-			var midTriangle [2]float64
-
-			// If only one region is below the sea level, the midpoint of the triangle should
-			// be set at the midpoint between the two midpoints of the triangle segments that
-			// cross the sea level plane.
-			if countBelowSeaLevel == 1 {
-				for j := 0; j < 3; j++ {
-					if regsBelowSeaLevel[j] {
-						midTriangle[0] = (midSides[(j+0)%3][0] + midSides[(j+2)%3][0]) / 2
-						midTriangle[1] = (midSides[(j+0)%3][1] + midSides[(j+2)%3][1]) / 2
-						break
-					}
-				}
-			} else if countBelowSeaLevel == 2 {
-				// If two regions are below the sea level, the midpoint of the triangle should
-				// be set at the midpoint between the two midpoints of the triangle segments that
-				// cross the sea level plane.
-				for j := 0; j < 3; j++ {
-					// If the current region is above the sea level, we can use the midpoint
-					// of the triangle segments, which are the current segment and the previous segment.
-					if !regsBelowSeaLevel[j] {
-						midTriangle[0] = (midSides[(j+0)%3][0] + midSides[(j+2)%3][0]) / 2
-						midTriangle[1] = (midSides[(j+0)%3][1] + midSides[(j+2)%3][1]) / 2
-						break
-					}
-				}
-			} else {
-				// If all regions are above the sea level, the midpoint of the triangle should
-				// be set at the midpoint of the triangle.
-				midTriangle[0] = (path[0][0] + path[1][0] + path[2][0]) / 3
-				midTriangle[1] = (path[0][1] + path[1][1] + path[2][1]) / 3
-			}
-
-			// Now we can draw the triangle using the adjusted midpoints.
-			for j := 0; j < 3; j++ {
-				// Set the color of the triangle shard.
-				col := colorFunc(regions[j], brightness)
-				gc.SetStrokeColor(col)
-				gc.SetFillColor(col)
-
-				// Get the 4 points of the triangle shard
-				// One region is the original point of the triangle,
-				// the other two are the midpoints of the triangle segment,
-				// and the midpoint of the triangle.
-				x1, y1 := path[j][0], path[j][1]
-				x2, y2 := midSides[(j+0)%3][0], midSides[(j+0)%3][1]
-				x3, y3 := midTriangle[0], midTriangle[1]
-				x4, y4 := midSides[(j+2)%3][0], midSides[(j+2)%3][1]
-
-				// Draw the triangle shard.
-				gc.BeginPath()
-				// First, we move to the first point of the triangle shard,
-				gc.MoveTo(x1, y1)
-				// then we draw a line to the midpoint of the first line segment,
-				gc.LineTo(x2, y2)
-				// then we draw a line to the midpoint of the triangle,
-				gc.LineTo(x3, y3)
-				// then we draw a line to the midpoint of the third line segment,
-				gc.LineTo(x4, y4)
-				// and finally we close the path.
-				gc.Close()
-				gc.FillStroke()
-			}
+			gc.Close()
+			gc.FillStroke()
 		}
 	}
 
@@ -753,97 +522,9 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 		}
 	}
 
-	// Now we do something completely inefficient and
-	// fetch all the rivers and filter them by the tile.
-	// We should filter this stuff before we generate the rivers.
+	// Draw smooth meandering, tapered, multi-pass cartographic rivers clipped strictly to rendered land!
 	if drawRivers {
-		rivers := m.GetRiversInLatLonBB(0.001/float64(int(1)<<zoom), la1Margin, lo1Margin, la2Margin, lo2Margin)
-		flux := m.Flux.GetValues()
-		maxFlux := m.Flux.Max
-
-		// Set our stroke color to a nice river blue.
-		gc.SetStrokeColor(color.NRGBA{0, 0, 255, 255})
-
-		for _, river := range rivers {
-			// Set the initial line width.
-			gc.SetLineWidth(1)
-			gc.BeginPath()
-
-			// Move to the first point.
-			rLat, rLon := m.LatLon[river[0]][0], m.LatLon[river[0]][1]
-			x, y := latLonToPixels(rLat, rLon, zoom)
-			gc.MoveTo(x-dx, y-dy2)
-			for i, p := range river[1:] {
-				// Set the line width based on the flux of the river, averaged with the previous flux.
-				gc.SetLineWidth(4 * math.Sqrt((flux[p]+flux[river[i]])/(2*maxFlux)))
-
-				// Set the line width based on the flux of the river.
-				rLat, rLon = m.LatLon[p][0], m.LatLon[p][1]
-
-				// Now compare the longitude to the previous longitude.
-				// If we have crossed the +- 180 degree boundary, we need to
-				// draw to a fake point at the same latitude but on the same side of the world.
-				if diff := rLon - m.LatLon[river[i]][1]; math.Abs(diff) > 110 {
-					rLonFake := rLon - 360
-					if diff < 0 {
-						rLonFake = rLon + 360
-					}
-					// Draw to the fake point.
-					x, y := latLonToPixels(rLat, rLonFake, zoom)
-					gc.LineTo(x-dx, y-dy2)
-					gc.Stroke()
-
-					// Move to the real point and start a new path.
-					x, y = latLonToPixels(rLat, rLon, zoom)
-					gc.BeginPath()
-					gc.MoveTo(x-dx, y-dy2)
-				}
-
-				x, y := latLonToPixels(rLat, rLon, zoom)
-				x -= dx
-				y -= dy2
-
-				// If both points are in a pool or below sea level, we end the path,
-				// move to the new point and start a new path.
-				// TODO: Calculate intercept of the river with the sea level.
-				if (elevs[p] <= 0 || m.Waterpool[p] > 0 && drawLakes) &&
-					(elevs[river[i]] <= 0 || m.Waterpool[river[i]] > 0 && drawLakes) {
-					// Draw from the last position to the midpoint.
-					// This will cause the river to end at the sea level.
-					gc.Stroke()
-					gc.Close()
-
-					// Move to the new point and start a new path.
-					gc.BeginPath()
-					gc.MoveTo(x, y)
-				} else if elevs[p] <= 0 || (m.Waterpool[p] > 0 && drawLakes) {
-					// If we are below sea level, interpolate the point with the previous point.
-					// Draw from the last position to the midpoint.
-					// This will cause the river to end at the sea level.
-					lx, ly := gc.LastPoint()
-					gc.LineTo((x+lx)/2, (y+ly)/2)
-
-					// Move to the new point.
-					gc.MoveTo(x, y)
-				} else if elevs[river[i]] <= 0 || (m.Waterpool[river[i]] > 0 && drawLakes) {
-					// If the previous point was below sea level, interpolate the point with the next point.
-					// This will cause the river to start at the sea level.
-					lx, ly := gc.LastPoint()
-					gc.MoveTo((x+lx)/2, (y+ly)/2)
-
-					// Draw to the new point.
-					gc.LineTo(x, y)
-				} else {
-					gc.LineTo(x, y)
-				}
-				// TODO: Use steepness to determine the amplitude of meandering.
-				// The less steep the river is, the more it meanders.
-				// lx, ly := gc.LastPoint()
-				// gc.CubicCurveTo((x+2*lx)/3, ly, lx, (ly+2*y)/3, x, y)
-			}
-			gc.Stroke()
-			gc.Close()
-		}
+		m.drawEnhancedRivers(gc, zoom, drawLakes, reliefSurf, la1Margin, lo1Margin, la2Margin, lo2Margin, lo1, lo2, dx, dy2)
 	}
 
 	if drawTradeRoutes {

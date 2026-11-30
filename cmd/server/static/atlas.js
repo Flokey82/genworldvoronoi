@@ -108,6 +108,7 @@ async function openPersonBio(id) {
 
         ${(p.upbringing_notes && p.upbringing_notes.length) ? `<div class="ld-section-lbl">Formative Upbringing</div><div class="ld-meta" style="color:var(--ink-body);">${p.upbringing_notes.map(n => '• ' + escHtml(n)).join('<br/>')}</div>` : ''}
         ${(p.grudges && p.grudges.length) ? `<div class="ld-section-lbl">Personal Grudges</div><div class="ld-meta" style="color:#fca5a5;">${p.grudges.map(g => `• Against <span class="ld-link" onclick="openPersonBio(${g.against_id})">${escHtml(g.against_name)}</span>: ${escHtml(g.reason)} (Yr ${g.year})`).join('<br/>')}</div>` : ''}
+        ${(p.obsessions && p.obsessions.length) ? `<div class="ld-section-lbl">Passions &amp; Obsessions</div><div class="ld-meta" style="color:#f9a8d4;">${p.obsessions.map(o => `• ${o.kind==='Love'?'♥':(o.kind==='Hatred'?'⚔':'🔥')} <strong>${escHtml(o.kind)}</strong> toward <span class="ld-link" onclick="openPersonBio(${o.target_id})">${escHtml(o.target_name)}</span>: ${escHtml(o.reason)} (Yr ${o.year})`).join('<br/>')}</div>` : ''}
         ${(p.vows && p.vows.length) ? `<div class="ld-section-lbl">Sworn Vows</div><div class="ld-meta" style="color:var(--ink-body);">${p.vows.map(v => '• ' + escHtml(v.description)).join('<br/>')}</div>` : ''}
         ${(p.artifacts && p.artifacts.length) ? `<div class="ld-section-lbl">Heirlooms</div><div class="ld-meta" style="color:var(--gold-bright);">${escHtml(p.artifacts.join(', '))}</div>` : ''}
       </div>

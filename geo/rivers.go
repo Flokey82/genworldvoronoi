@@ -290,15 +290,29 @@ func (m *BaseObject) GetRiversInLatLonBB(limit float64, minLat, minLon, maxLat, 
 	defer func() {
 		log.Println("Done river segments in ", time.Since(start).String())
 	}()
-	// Filter out all segments that are not in the bounding box.
+	// Filter out all segments that are not in the bounding box (with +/-180° antimeridian wrapping!).
+	inLonRange := func(lon float64) bool {
+		if lon >= minLon && lon <= maxLon {
+			return true
+		}
+		if minLon < -180 && lon >= minLon+360 {
+			return true
+		}
+		if maxLon > 180 && lon <= maxLon-360 {
+			return true
+		}
+		return false
+	}
+	inBox := func(lat, lon float64) bool {
+		return lat >= minLat && lat <= maxLat && inLonRange(lon)
+	}
 	var filtered [][2]int
 	for _, link := range links {
 		lat1, lon1 := m.LatLon[link[0]][0], m.LatLon[link[0]][1]
 		lat2, lon2 := m.LatLon[link[1]][0], m.LatLon[link[1]][1]
 
 		// If both points are outside the bounding box, skip the segment.
-		if (lat1 < minLat || lat1 > maxLat || lon1 < minLon || lon1 > maxLon) &&
-			(lat2 < minLat || lat2 > maxLat || lon2 < minLon || lon2 > maxLon) {
+		if !inBox(lat1, lon1) && !inBox(lat2, lon2) {
 			continue
 		}
 		filtered = append(filtered, link)
@@ -334,8 +348,8 @@ func (m *BaseObject) getRiverSegments(limit float64) [][2]int {
 	var links [][2]int
 	for r := 0; r < m.SphereMesh.NumRegions; r++ {
 		// Skip all regions that are sinks / have no downhill neighbor or
-		// regions below sea level.
-		if dh[r] < 0 || elevs[r] < 0 {
+		// regions at or below sea level.
+		if dh[r] < 0 || elevs[r] <= 0 {
 			continue
 		}
 

@@ -568,6 +568,15 @@ func (m *Civ) evaluateOneCondition(c contentpacks.ConditionDef, ctx *StoryletCon
 			}
 		}
 		return false
+	case "actor_has_obsession":
+		actor := ctx.People["actor"]
+		return actor != nil && actor.TopObsession() != nil
+	case "actor_is_single":
+		actor := ctx.People["actor"]
+		return actor != nil && actor.Spouse == nil && actor.Age >= ageOfAdulthood
+	case "target_is_single":
+		target := ctx.People["target"]
+		return target != nil && target.Spouse == nil && target.Age >= ageOfAdulthood
 	case "city_has_role":
 		roleName, _ := c.Args["role"].(string)
 		return m.cityHasCourtRole(ctx.Cities["city"], roleName)
@@ -743,6 +752,14 @@ func (m *Civ) evalWeightMod(expr string, ctx *StoryletContext) bool {
 	case "actor.is_ruler":
 		if p := ctx.People["actor"]; p != nil {
 			return m.isPersonRuler(p) == (rhs != "false")
+		}
+	case "actor.has_obsession":
+		if p := ctx.People["actor"]; p != nil {
+			return (p.TopObsession() != nil) == (rhs != "false")
+		}
+	case "actor.is_single":
+		if p := ctx.People["actor"]; p != nil {
+			return (p.Spouse == nil && p.Age >= ageOfAdulthood) == (rhs != "false")
 		}
 	case "weather":
 		return m.checkWeatherCondition(rhs, ctx.RegionID)
@@ -1237,6 +1254,68 @@ func (m *Civ) applyStoryletEffect(eff contentpacks.EffectDef, ctx *StoryletConte
 			if who.Opinions != nil {
 				who.Opinions.AddOpinion(against, -0.55*sev, nil)
 			}
+			m.Archive.RecordPerson(who)
+		}
+	case "marry_person":
+		pA := resolvePerson("who")
+		pB := resolvePerson("target")
+		if pA != nil && pB != nil && pA != pB && !pA.Dead() && !pB.Dead() && pA.Spouse == nil && pB.Spouse == nil {
+			pA.Spouse = pB
+			pB.Spouse = pA
+			pA.RemoveStatus("lovesick_obsessed")
+			pA.RemoveStatus("heartbroken")
+			if pA.Opinions != nil {
+				pA.Opinions.AddOpinion(pB, 0.85, nil)
+			}
+			if pB.Opinions != nil {
+				pB.Opinions.AddOpinion(pA, 0.85, nil)
+			}
+			pA.SetObsession(pB, "Love", "wedded bliss", m.Geo.Calendar.GetYear(), 0.9)
+			pA.Stress = math.Max(0, pA.Stress-30)
+			m.Archive.RecordPerson(pA)
+			m.Archive.RecordPerson(pB)
+		}
+	case "set_obsession":
+		who := resolvePerson("who")
+		target := resolvePerson("target")
+		kind := expandStr("kind")
+		if kind == "" {
+			kind = "Obsession"
+		}
+		reason := expandStr("reason")
+		if reason == "" {
+			reason = "consuming infatuation"
+		}
+		intensity := asFloat(eff.Params["intensity"], 0.75)
+		if who != nil && target != nil && who != target && !who.Dead() {
+			who.SetObsession(target, kind, reason, m.Geo.Calendar.GetYear(), intensity)
+			if strings.EqualFold(kind, "Obsession") {
+				who.AddStatus(PersonStatus{
+					Tag:         "lovesick_obsessed",
+					Label:       "Lovesick & Obsessed",
+					SinceYear:   m.Geo.Calendar.GetYear(),
+					ExpiresYear: m.Geo.Calendar.GetYear() + 14,
+					Source:      "Fixated on " + target.Name(),
+				})
+			}
+			m.Archive.RecordPerson(who)
+		}
+	case "flip_obsession_to_hate":
+		who := resolvePerson("who")
+		target := resolvePerson("target")
+		reason := expandStr("reason")
+		if reason == "" {
+			reason = "scorned love turned to venomous hatred"
+		}
+		if who != nil && target != nil && who != target && !who.Dead() {
+			curY := m.Geo.Calendar.GetYear()
+			who.RemoveStatus("lovesick_obsessed")
+			who.SetObsession(target, "Hatred", reason, curY, 1.0)
+			who.AddGrudge(target, reason, curY, 0.95)
+			if who.Opinions != nil {
+				who.Opinions.AddOpinion(target, -0.95, nil)
+			}
+			m.addVow(who, VowVengeance, target.Ref(), target.Name(), fmt.Sprintf("ruin %s after %s", target.Name(), reason))
 			m.Archive.RecordPerson(who)
 		}
 	case "schedule_followup":

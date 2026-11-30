@@ -31,6 +31,7 @@ func (m *Civ) tickAction(p *Person, nDays int) {
 		actionIdle,
 		actionHangout,
 		actionChildPlay,
+		actionChildPrank,
 		actionVillainCruelty,
 		actionVillainChildBully,
 		actionVillainChildTortureAnimal,
@@ -534,6 +535,89 @@ var (
 			ev := m.History.AddEvent("Child Play", fmt.Sprintf("%s played %s with %s", p.Name(), game, child.Name()), p.Ref())
 			child.Opinions.AddOpinion(p, 0.7, ev)
 			changeOptsGoodDeeds(p, 0.4, -0.1, ev)
+		},
+	}
+
+	actionChildPrank = &PersonalAction{
+		probability: func(p *Person) float64 {
+			prob := 0.14
+			if p.Traits.HasTrait(geneticshuman.TraitCareless) || p.Traits.HasTrait(geneticshuman.TraitDeceptive) {
+				prob += 0.25
+			}
+			if p.Traits.HasTrait(geneticshuman.TraitBrave) {
+				prob += 0.10
+			}
+			if p.Traits.HasTrait(geneticshuman.TraitShy) {
+				prob -= 0.10
+			}
+			return max(prob, 0.0)
+		},
+		requires: func(p *Person) bool {
+			return p.Age >= 5 && p.Age <= 15
+		},
+		consequences: func(m *Civ, p *Person) {
+			nearby := m.getPeopleAt(p.Region)
+			var adults []*Person
+			for _, other := range nearby {
+				if other != nil && other != p && !other.Dead() && other.Age >= ageOfAdulthood {
+					adults = append(adults, other)
+				}
+			}
+			if len(adults) == 0 {
+				return
+			}
+			victim := adults[rand.Intn(len(adults))]
+			curYear := m.History.GetYear()
+
+			// 45% chance the kid swipes a shiny keepsake or steals a real item into their possession!
+			var stolenItem *Artifact
+			prankDesc := ""
+			if rand.Intn(100) < 45 {
+				if len(victim.Artifacts) > 0 {
+					stolenItem = victim.Artifacts[rand.Intn(len(victim.Artifacts))]
+					victim.transferArtifact(m, stolenItem, p)
+					prankDesc = fmt.Sprintf("swiped %s right out from under %s's nose", stolenItem.NameWithArticle(), victim.Name())
+				} else {
+					trinkets := []string{"Gilded Boot-Buckle", "Painted Wooden Idol", "Silver Snuffbox", "Embossed Signet Seal", "Lucky Ivory Dice"}
+					tName := trinkets[rand.Intn(len(trinkets))]
+					stolenItem = m.createLegendaryArtifact(p, ArtifactKindRelic, tName, "pilfered brass", 0, fmt.Sprintf("Filched from %s in a childhood prank", victim.Name()), "")
+					m.Artifacts = append(m.Artifacts, stolenItem)
+					p.Artifacts = append(p.Artifacts, stolenItem)
+					prankDesc = fmt.Sprintf("swiped a shiny %s as a mischievous prank on %s", tName, victim.Name())
+				}
+			} else {
+				pranks := []string{
+					fmt.Sprintf("painted %s's prized goat bright indigo", victim.Name()),
+					fmt.Sprintf("stuffed three loud mud-frogs into %s's ceremonial boots", victim.Name()),
+					fmt.Sprintf("swapped %s's goblet of wine for salty pickle brine", victim.Name()),
+					fmt.Sprintf("greased the steps outside %s's hall with mutton tallow", victim.Name()),
+				}
+				prankDesc = pranks[rand.Intn(len(pranks))]
+			}
+
+			// Detection check: Paranoid victims or Careless kids get caught much more often!
+			detectChance := 48
+			if p.Traits.HasTrait(geneticshuman.TraitCareless) {
+				detectChance += 22
+			}
+			if p.Traits.HasTrait(geneticshuman.TraitDeceptive) {
+				detectChance -= 20
+			}
+			if victim.Traits.HasTrait(geneticshuman.TraitParanoid) {
+				detectChance += 22
+			}
+			if rand.Intn(100) < detectChance {
+				ev := m.History.AddEvent("Prank", fmt.Sprintf("Young %s %s — and was caught red-handed, leaving %s absolutely livid!", p.Name(), prankDesc, victim.Name()), p.Ref())
+				victim.Opinions.AddOpinion(p, -0.85, ev)
+				victim.AddGrudge(p, prankDesc, curYear, 0.72)
+				m.addStress(victim, 18, "being humiliated by a cheeky child's prank")
+				p.Popularity.Add(-0.08)
+				m.Archive.RecordPerson(victim)
+			} else {
+				m.History.AddEvent("Prank", fmt.Sprintf("Young %s %s and vanished laughing before anyone realized who did it!", p.Name(), prankDesc), p.Ref())
+				p.Stress = max(0.0, p.Stress-10)
+			}
+			m.Archive.RecordPerson(p)
 		},
 	}
 

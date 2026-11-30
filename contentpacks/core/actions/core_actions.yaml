@@ -788,3 +788,132 @@ actions:
           - { op: add_status, who: actor, tag: wanted, label: "Wanted by the Watch", duration_years: 6 }
         text:
           - "Hounds bayed across {target.name}'s courtyard in {city.name}, forcing {actor.name} to leap the garden wall without the stolen heirloom!"
+
+  # =========================================================================
+  # 4. ROMANTIC COURTSHIP, OBSESSION & MARRIAGE BLOCKS
+  # =========================================================================
+  - id: core.action.compose_love_ballad
+    title: Compose a Devoted Love Ballad
+    requires: [in_city, has_target, "!status:imprisoned"]
+    provides: [has_romantic_gesture]
+    base_cost: 6.0
+    drama_weight: 7.8
+    tags: [romance, culture, ballad]
+    cost_modifiers:
+      - { if: "actor.education:Diplomacy", mult: 0.55 }
+      - { if: "actor.education:Learning", mult: 0.65 }
+      - { if: "actor.trait:Gregarious", mult: 0.7 }
+      - { if: "actor.trait:Shy", mult: 1.8 }
+    outcomes:
+      - id: heartfelt_verses
+        result: success
+        weight: 75
+        event_type: culture
+        tone: heartwarming
+        effects:
+          - { op: set_obsession, who: actor, target: target, kind: Love, reason: "penning moonlit ballads for {target.name}", intensity: 0.7 }
+          - { op: add_opinion, from: target, to: actor, delta: 0.35 }
+        text:
+          - "By candlelight in {city.name}, {actor.name} composed a sweeping ballad praising {target.name} and had street minstrels sing it outside {target.name}'s balcony."
+      - id: cringe_serenade
+        result: failure
+        weight: 25
+        event_type: rumor
+        tone: epic
+        modifiers:
+          - { if: "actor.trait:Careless", mult: 2.2 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: light }
+          - { op: set_obsession, who: actor, target: target, kind: Obsession, reason: "refusing to accept an awkward serenade", intensity: 0.85 }
+        text:
+          - "{actor.name}'s off-key midnight serenade woke half of {city.name}, drawing a bucket of cold wash-water from an upstairs window — yet only deepening {actor.name}'s fixation on {target.name}!"
+
+  - id: core.action.buy_courting_gift
+    title: Purchase a Lavish Courting Keepsake
+    requires: [in_city, has_gold, has_target, "!status:imprisoned"]
+    provides: [has_romantic_gesture]
+    consumes: [has_gold]
+    base_cost: 4.5
+    drama_weight: 7.9
+    tags: [romance, economy]
+    assign:
+      gift_shop: "[shop_name]"
+    cost_modifiers:
+      - { if: "actor.trait:Generous", mult: 0.55 }
+      - { if: "actor.trait:Proud", mult: 0.75 }
+      - { if: "actor.trait:Greedy", mult: 2.5 }
+    outcomes:
+      - id: exquisite_token
+        result: success
+        weight: 85
+        event_type: culture
+        tone: heartwarming
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+          - { op: set_obsession, who: actor, target: target, kind: Love, reason: "gifting fine [gift_mat] treasures to {target.name}", intensity: 0.78 }
+          - { op: add_opinion, from: target, to: actor, delta: 0.45 }
+        text:
+          - "Spending lavishly at [gift_shop:quote] in {city.name}, {actor.name} wrapped a gleaming [gift_mat] pendant tied in [gift_color] silk for {target.name}."
+      - id: counterfeit_bauble
+        result: failure
+        weight: 15
+        event_type: scandal
+        tone: tragic
+        effects:
+          - { op: grant_gold, who: actor, delta: -50 }
+          - { op: add_stress, who: actor, delta: 14, reason: "being sold a tin-plated fake courting gift" }
+        text:
+          - "The jewel {actor.name} bought at [gift_shop:quote] in {city.name} turned green before it even reached {target.name}'s door!"
+
+  - id: core.action.propose_marriage
+    title: Declare Devotion & Seek Their Hand
+    requires: [in_city, has_target, has_romantic_gesture, "!status:imprisoned"]
+    provides: [won_beloved]
+    consumes: [has_romantic_gesture]
+    base_cost: 4.0
+    drama_weight: 9.0
+    tags: [romance, marriage, obsession]
+    outcomes:
+      - id: wedding_bells
+        result: success
+        weight: 50
+        event_type: marriage
+        tone: heartwarming
+        when:
+          - { check: actor_is_single }
+          - { check: target_is_single }
+        modifiers:
+          - { if: "actor.trait:Kind", mult: 1.6 }
+          - { if: "actor.trait:Gregarious", mult: 1.5 }
+        effects:
+          - { op: marry_person, who: actor, target: target }
+          - { op: boost_reputation, who: actor, amount: light }
+        text:
+          - "Beneath cheering banners over {culture.dish} and {culture.drink} in {city.name}, {target.name} accepted {actor.name}'s heartfelt suit — uniting them in joyful marriage!"
+
+      - id: rejected_into_obsession
+        result: messy
+        weight: 30
+        event_type: intrigue
+        tone: tragic
+        effects:
+          - { op: set_obsession, who: actor, target: target, kind: Obsession, reason: "unrequited longing for {target.name}", intensity: 0.92 }
+          - { op: add_stress, who: actor, delta: 24, reason: "having a desperate declaration of love gently rebuffed" }
+        text:
+          - "{target.name} politely turned down {actor.name}'s proposal in {city.name}, yet {actor.name} could not let go — slipping from tender love into dark, sleepless obsession."
+
+      - id: mockery_turns_love_to_hate
+        result: failure
+        weight: 20
+        event_type: scandal
+        tone: epic
+        modifiers:
+          - { if: "actor.trait:Proud", mult: 2.0 }
+          - { if: "actor.trait:Wrathful", mult: 2.2 }
+          - { if: "target.trait:Cruel", mult: 2.0 }
+        effects:
+          - { op: flip_obsession_to_hate, who: actor, target: target, reason: "cruelly humiliating their declaration of love in {city.name}" }
+          - { op: damage_reputation, who: actor, amount: light }
+          - { op: add_stress, who: actor, delta: 32, reason: "scorned love twisting into venomous hatred" }
+        text:
+          - "When {target.name} laughed aloud at {actor.name}'s earnest plea before the courtiers of {city.name}, every ember of love in {actor.name}'s chest froze into bitter, vengeful hatred!"

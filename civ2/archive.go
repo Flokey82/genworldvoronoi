@@ -49,6 +49,7 @@ type PersonRecord struct {
 	UpbringingNotes []string       `json:"upbringing_notes,omitempty"`
 	Statuses        []PersonStatus `json:"statuses,omitempty"`
 	Grudges         []Grudge       `json:"grudges,omitempty"`
+	Obsessions      []Obsession    `json:"obsessions,omitempty"`
 	Vows            []*Vow         `json:"vows,omitempty"`
 }
 
@@ -219,6 +220,9 @@ func snapshotPerson(p *Person, causeOfDeath string) *PersonRecord {
 	}
 	if len(p.Grudges) > 0 {
 		rec.Grudges = append([]Grudge(nil), p.Grudges...)
+	}
+	if len(p.Obsessions) > 0 {
+		rec.Obsessions = append([]Obsession(nil), p.Obsessions...)
 	}
 	if len(p.Vows) > 0 {
 		rec.Vows = make([]*Vow, len(p.Vows))

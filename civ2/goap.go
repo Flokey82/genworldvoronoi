@@ -387,6 +387,30 @@ func (m *Civ) bindGOAPTarget(actor *Person, city *City, targetRole string) *Pers
 			}
 		}
 		return nil
+	case "beloved":
+		// 1. Prefer existing romantic Love/Obsession target if alive!
+		if obs := actor.TopObsession(); obs != nil {
+			if p := m.findPersonByID(obs.TargetID); p != nil && !p.Dead() && p != actor {
+				return p
+			}
+		}
+		// 2. Otherwise pick an eligible unrelated living adult in the same city or culture!
+		var fallback *Person
+		for _, p := range m.People {
+			if p == nil || p == actor || p.Dead() || p.Age < ageOfAdulthood || p.Spouse != nil || isRelated(actor, p) {
+				continue
+			}
+			if p.Gender() == actor.Gender() {
+				continue
+			}
+			if p.City == city {
+				return p
+			}
+			if fallback == nil {
+				fallback = p
+			}
+		}
+		return fallback
 	case "thief", "rival":
 		// 1. Prefer highest-severity living grudge target!
 		if g := actor.TopGrudge(); g != nil {
