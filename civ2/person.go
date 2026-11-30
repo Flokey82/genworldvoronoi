@@ -97,7 +97,77 @@ type Person struct {
 	CourtEntity     string    // Name of the realm/tribe/city whose court they serve
 	UpbringingNotes []string       // Formative childhood, parenting & tutoring milestones
 	Statuses        []PersonStatus // Persistent tagged statuses/quirks added or removed by events (e.g. "lunatic_nudist", "disgraced")
+	Grudges         []Grudge       // Named personal grudges & slights (stolen goats, stolen artifacts, cruelty, betrayal) driving GOAP schemes
 	upbringingStage int            // Tracks completed developmental milestones (ages 7, 11, 15, 18)
+}
+
+// Grudge records a specific grievance held by a person against another individual
+// (from petty thefts like a stolen goat to stolen heirlooms or failed murder attempts).
+type Grudge struct {
+	AgainstID   int     `json:"against_id"`
+	AgainstName string  `json:"against_name"`
+	Reason      string  `json:"reason"`
+	Year        int64   `json:"year"`
+	Severity    float64 `json:"severity"` // 0..1 (petty ~0.35, theft ~0.65, blood ~1.0)
+}
+
+// AddGrudge records or escalates a named personal grudge against target.
+func (p *Person) AddGrudge(target *Person, reason string, year int64, severity float64) {
+	if p == nil || target == nil || p == target || reason == "" {
+		return
+	}
+	if severity <= 0 {
+		severity = 0.5
+	}
+	for i := range p.Grudges {
+		if p.Grudges[i].AgainstID == target.ID {
+			if severity >= p.Grudges[i].Severity {
+				p.Grudges[i].Reason = reason
+				p.Grudges[i].Severity = severity
+				p.Grudges[i].Year = year
+				p.Grudges[i].AgainstName = target.Name()
+			}
+			return
+		}
+	}
+	p.Grudges = append(p.Grudges, Grudge{
+		AgainstID:   target.ID,
+		AgainstName: target.Name(),
+		Reason:      reason,
+		Year:        year,
+		Severity:    severity,
+	})
+	if len(p.Grudges) > 8 {
+		p.Grudges = p.Grudges[len(p.Grudges)-8:]
+	}
+}
+
+// TopGrudge returns the highest-severity grudge held by p, or nil if none.
+func (p *Person) TopGrudge() *Grudge {
+	if p == nil || len(p.Grudges) == 0 {
+		return nil
+	}
+	best := &p.Grudges[0]
+	for i := 1; i < len(p.Grudges); i++ {
+		if p.Grudges[i].Severity > best.Severity {
+			best = &p.Grudges[i]
+		}
+	}
+	return best
+}
+
+// ClearGrudgeAgainst removes any recorded grudge against targetID.
+func (p *Person) ClearGrudgeAgainst(targetID int) {
+	if p == nil || targetID == 0 {
+		return
+	}
+	out := p.Grudges[:0]
+	for _, g := range p.Grudges {
+		if g.AgainstID != targetID {
+			out = append(out, g)
+		}
+	}
+	p.Grudges = out
 }
 
 // PersonStatus represents a persistent, queryable tagged effect or quirk on a person

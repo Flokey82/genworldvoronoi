@@ -1,0 +1,790 @@
+# Core Reusable GOAP Action Building Blocks
+# Every action defines symbolic preconditions (requires), expected facts (provides/consumes),
+# personality-weighted A* costs (cost_modifiers), and branching outcomes (success / messy / failure).
+
+actions:
+  # =========================================================================
+  # 1. RAISING GOLD (provides: [has_gold])
+  # =========================================================================
+  - id: core.action.sell_heirloom
+    title: Pawn a Family Heirloom
+    requires: [in_city, has_heirloom, "!status:imprisoned"]
+    provides: [has_gold]
+    consumes: [has_heirloom]
+    base_cost: 5
+    drama_weight: 7.4
+    tags: [economy, sacrifice]
+    assign:
+      pawnshop: "[shop_name]"
+    cost_modifiers:
+      - { if: "actor.trait:Humble", mult: 0.6 }
+      - { if: "actor.trait:Honest", mult: 0.7 }
+      - { if: "actor.trait:Proud", mult: 2.4 }
+      - { if: "actor.trait:Greedy", mult: 2.2 }
+    outcomes:
+      - id: sold_quietly
+        result: success
+        weight: 75
+        event_type: economy
+        tone: tragic
+        effects:
+          - { op: grant_gold, who: actor, delta: 95 }
+          - { op: add_stress, who: actor, delta: 10, reason: "parting with a cherished heirloom" }
+        text:
+          - "Needing coin for {motive}, {actor.name} quietly pawned a family heirloom at [pawnshop:quote] in {city.name} for a heavy purse of silver."
+      - id: swindled_broker
+        result: failure
+        weight: 25
+        event_type: scandal
+        tone: tragic
+        modifiers:
+          - { if: "actor.trait:Trusting", mult: 2.2 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: light }
+          - { op: add_stress, who: actor, delta: 16, reason: "being swindled by a crooked pawnbroker" }
+        text:
+          - "The crooked broker at [pawnshop:quote] in {city.name} declared {actor.name}'s heirloom a forgery and sent them packing without a single copper!"
+
+  - id: core.action.raid_treasury
+    title: Raid the Tax Vault
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_gold]
+    base_cost: 6
+    drama_weight: 8.3
+    tags: [intrigue, theft, crime]
+    cost_modifiers:
+      - { if: "actor.trait:Deceptive", mult: 0.45 }
+      - { if: "actor.trait:Greedy", mult: 0.6 }
+      - { if: "actor.education:Intrigue", mult: 0.6 }
+      - { if: "actor.trait:Honest", mult: 4.5 }
+      - { if: "actor.trait:Just", mult: 4.0 }
+      - { if: "actor.status:wanted", mult: 2.8 }
+    outcomes:
+      - id: clean_vault_heist
+        result: success
+        weight: 45
+        event_type: intrigue
+        tone: epic
+        modifiers:
+          - { if: "actor.education:Intrigue", mult: 1.8 }
+        effects:
+          - { op: grant_gold, who: actor, delta: 110 }
+          - { op: record_secret, subject: actor, kind: Theft, summary: "{actor.name} lifted coin from the tax vault of {city.name}" }
+        text:
+          - "Beneath #weather_omen#, {actor.name} slipped past the sleeping watch of {city.name} and emptied a coffer of tax silver."
+      - id: messy_escape
+        result: messy
+        weight: 30
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: 85 }
+          - { op: add_status, who: actor, tag: wanted, label: "Wanted by the Watch", duration_years: 8 }
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "{actor.name} escaped {city.name}'s tax vault with a clinking sack of silver, though a lantern-bearing guard caught a clear glimpse of their cloak!"
+      - id: arrested_in_vault
+        result: failure
+        weight: 25
+        event_type: scandal
+        tone: tragic
+        modifiers:
+          - { if: "actor.trait:Careless", mult: 2.5 }
+          - { if: "city.has_role:Spymaster", mult: 2.0 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: imprison_person, who: actor, duration_years: 4, reason: "caught red-handed robbing the tax vault of {city.name}" }
+        text:
+          - "Iron bells clanged across {city.name} as guards cornered {actor.name} inside the tax vault and dragged them straight to the dungeons!"
+
+  - id: core.action.tavern_dice
+    title: Wager High at the Tavern
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_gold]
+    base_cost: 6.5
+    drama_weight: 7.5
+    tags: [tavern, gambling]
+    assign:
+      tavern: "[tavern_name]"
+    cost_modifiers:
+      - { if: "actor.trait:Careless", mult: 0.55 }
+      - { if: "actor.trait:Brave", mult: 0.75 }
+      - { if: "actor.trait:Careful", mult: 2.2 }
+    outcomes:
+      - id: lucky_roll
+        result: success
+        weight: 45
+        event_type: economy
+        tone: triumphant
+        effects:
+          - { op: grant_gold, who: actor, delta: 95 }
+          - { op: add_stress, who: actor, delta: -8, reason: "a thrilling night of winning dice" }
+        text:
+          - "Over brimming mugs of {culture.drink} at [tavern:quote] in {city.name}, {actor.name} swept the dice table clean and walked out flush with gold!"
+      - id: loaded_dice_brawl
+        result: messy
+        weight: 25
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: 80 }
+          - { op: gain_archenemy, who: actor }
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "{actor.name} pocketed a handsome purse at [tavern:quote] in {city.name}, but a furious merchant accused them of loaded dice and swore bitter vengeance!"
+      - id: cleaned_out
+        result: failure
+        weight: 30
+        event_type: scandal
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 16, reason: "losing everything at tavern dice" }
+        text:
+          - "Luck deserted {actor.name} at [tavern:quote] in {city.name}; they staggered out at dawn with empty pockets and a pounding head."
+
+  - id: core.action.petition_patron
+    title: Petition a Wealthy Patron
+    requires: [in_city, "!status:imprisoned", "!status:wanted"]
+    provides: [has_gold]
+    base_cost: 7
+    drama_weight: 7.2
+    tags: [court, diplomacy]
+    cost_modifiers:
+      - { if: "actor.trait:Gregarious", mult: 0.5 }
+      - { if: "actor.education:Diplomacy", mult: 0.55 }
+      - { if: "actor.trait:Honest", mult: 0.75 }
+      - { if: "actor.trait:Shy", mult: 2.0 }
+      - { if: "actor.trait:Cruel", mult: 2.2 }
+    outcomes:
+      - id: generous_backing
+        result: success
+        weight: 70
+        event_type: court
+        tone: heartwarming
+        effects:
+          - { op: grant_gold, who: actor, delta: 90 }
+          - { op: boost_reputation, who: actor, amount: light }
+        text:
+          - "Over bowls of {culture.dish} in {city.name}, {actor.name} charmed a prosperous merchant guild into advancing ninety sovereigns."
+      - id: cold_refusal
+        result: failure
+        weight: 30
+        event_type: court
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 12, reason: "being politely shown the door by wealthy patrons" }
+        text:
+          - "The guildmasters of {city.name} listened politely to {actor.name}'s plea and declined to part with a single silver coin."
+
+  - id: core.action.extort_merchant
+    title: Shake Down a Local Merchant
+    requires: [in_city, has_blackmail, "!status:imprisoned"]
+    provides: [has_gold]
+    consumes: [has_blackmail]
+    base_cost: 4.5
+    drama_weight: 8.0
+    tags: [intrigue, blackmail]
+    assign:
+      shop: "[shop_name]"
+    cost_modifiers:
+      - { if: "actor.trait:Cruel", mult: 0.5 }
+      - { if: "actor.trait:Greedy", mult: 0.6 }
+      - { if: "actor.trait:Honest", mult: 4.0 }
+    outcomes:
+      - id: hush_money_paid
+        result: success
+        weight: 75
+        event_type: intrigue
+        tone: tragic
+        effects:
+          - { op: grant_gold, who: actor, delta: 100 }
+          - { op: add_karma, who: actor, delta: -0.15 }
+        text:
+          - "Waving damning ledgers inside [shop:quote] in {city.name}, {actor.name} squeezed a hefty sack of hush money out of a sweating proprietor."
+      - id: merchant_called_guards
+        result: failure
+        weight: 25
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: add_status, who: actor, tag: wanted, label: "Wanted by the Watch", duration_years: 6 }
+        text:
+          - "Instead of paying hush money, the owner of [shop:quote] shouted for the watch, sending {actor.name} bolting through the alleys of {city.name}!"
+
+  # =========================================================================
+  # 2. GATHERING MEANS & LEVERAGE
+  # =========================================================================
+  - id: core.action.buy_poison
+    title: Buy Venom from a Back-Alley Herbalist
+    requires: [in_city, has_gold, "!status:imprisoned"]
+    provides: [has_poison]
+    consumes: [has_gold]
+    base_cost: 4.5
+    drama_weight: 8.1
+    tags: [intrigue, poison]
+    cost_modifiers:
+      - { if: "actor.education:Intrigue", mult: 0.6 }
+      - { if: "actor.trait:Deceptive", mult: 0.7 }
+      - { if: "actor.trait:Honest", mult: 3.0 }
+    outcomes:
+      - id: acquired_vial
+        result: success
+        weight: 75
+        event_type: intrigue
+        tone: tragic
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+          - { op: record_secret, subject: actor, kind: PoisonPlot, summary: "{actor.name} bought a sealed vial of {bio.local_poison} in {city.name}" }
+        text:
+          - "Trading silver behind shuttered doors in {city.name}, {actor.name} pocketed a stoppered vial of {bio.local_poison}."
+      - id: diluted_dud
+        result: failure
+        weight: 25
+        event_type: intrigue
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: -40 }
+          - { op: add_stress, who: actor, delta: 14, reason: "realizing a back-alley apothecary sold sweetened vinegar" }
+        text:
+          - "{actor.name} paid good coin in {city.name} only to discover the shady herbalist had sold them harmless beet juice instead of {bio.local_poison}!"
+
+  - id: core.action.forage_wild_toxin
+    title: Forage Wild Toxins Beyond the Walls
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_poison]
+    base_cost: 9.5
+    drama_weight: 7.9
+    tags: [ecology, poison]
+    cost_modifiers:
+      - { if: "actor.education:Learning", mult: 0.55 }
+      - { if: "actor.trait:Careful", mult: 0.7 }
+      - { if: "actor.trait:Lazy", mult: 2.2 }
+    outcomes:
+      - id: distilled_venom
+        result: success
+        weight: 65
+        event_type: intrigue
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 8, reason: "brewing deadly wild extracts in secret" }
+        text:
+          - "Slipping outside {city.name} at twilight, {actor.name} harvested wild {bio.local_poison} and boiled it down to three potent drops."
+      - id: careless_rash
+        result: failure
+        weight: 35
+        event_type: scandal
+        tone: epic
+        modifiers:
+          - { if: "actor.trait:Careless", mult: 2.4 }
+        effects:
+          - { op: add_stress, who: actor, delta: 24, reason: "accidentally blistering their own hands with wild toxins" }
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "While gathering {bio.local_poison} outside {city.name}, {actor.name} fumbled the mortar and spent three miserable days nursing blistering rashes!"
+
+  - id: core.action.commission_blade
+    title: Commission a Concealed Weapon
+    requires: [in_city, has_gold, "!status:imprisoned"]
+    provides: [has_weapon]
+    consumes: [has_gold]
+    base_cost: 4.5
+    drama_weight: 7.6
+    tags: [martial, craft]
+    assign:
+      weapon: "[weapon_name]"
+    cost_modifiers:
+      - { if: "actor.education:Martial", mult: 0.6 }
+      - { if: "actor.trait:Brave", mult: 0.75 }
+    outcomes:
+      - id: forged_blade
+        result: success
+        weight: 85
+        event_type: intrigue
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+        text:
+          - "A discreet smith in {city.name} took {actor.name}'s silver and delivered [weapon:a] wrapped in oiled cloth."
+      - id: blade_confiscated
+        result: failure
+        weight: 15
+        event_type: scandal
+        tone: tragic
+        effects:
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "Gate wardens in {city.name} inspected the smithy parcel and confiscated {actor.name}'s [weapon:a] before it could change hands!"
+
+  - id: core.action.steal_blade
+    title: Pilfer Steel from the Garrison
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_weapon]
+    base_cost: 8.0
+    drama_weight: 7.9
+    tags: [intrigue, theft]
+    assign:
+      weapon: "[weapon_name]"
+    cost_modifiers:
+      - { if: "actor.trait:Deceptive", mult: 0.6 }
+      - { if: "actor.trait:Honest", mult: 3.5 }
+    outcomes:
+      - id: lifted_weapon
+        result: success
+        weight: 60
+        event_type: intrigue
+        tone: epic
+        text:
+          - "Slipping past a snoring sentry in {city.name}, {actor.name} lifted [weapon:a] straight from the barracks rack."
+      - id: garrison_chase
+        result: failure
+        weight: 40
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: add_status, who: actor, tag: wanted, label: "Wanted by the Watch", duration_years: 6 }
+          - { op: damage_reputation, who: actor, amount: moderate }
+        text:
+          - "A clattering helmet gave {actor.name} away inside {city.name}'s barracks, forcing a frantic empty-handed leap over the courtyard wall!"
+
+  - id: core.action.bribe_guards
+    title: Bribe Dissatisfied Retainers
+    requires: [in_city, has_gold, "!status:imprisoned"]
+    provides: [has_allies]
+    consumes: [has_gold]
+    base_cost: 5.0
+    drama_weight: 8.2
+    tags: [intrigue, conspiracy]
+    recruits_co_conspirator: true
+    cost_modifiers:
+      - { if: "actor.education:Stewardship", mult: 0.7 }
+      - { if: "actor.trait:Generous", mult: 0.75 }
+    outcomes:
+      - id: bought_loyalty
+        result: success
+        weight: 75
+        event_type: intrigue
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+        text:
+          - "Jangling silver in a quiet cellar of {city.name}, {actor.name} bought the silent cooperation of {co.name} and a handful of discontented retainers."
+      - id: bribe_reported
+        result: failure
+        weight: 25
+        event_type: scandal
+        tone: tragic
+        modifiers:
+          - { if: "city.has_role:Spymaster", mult: 2.0 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: plant_rumor, target: actor, is_true: true, text: "{actor.name} tried to bribe garrison retainers in {city.name}" }
+        text:
+          - "The retainer {actor.name} approached in {city.name} pocketed the purse and marched straight to the captain of the guard!"
+
+  - id: core.action.recruit_accomplice
+    title: Whisper with Disgruntled Courtiers
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_allies]
+    base_cost: 8.5
+    drama_weight: 8.0
+    tags: [intrigue, court]
+    recruits_co_conspirator: true
+    cost_modifiers:
+      - { if: "actor.trait:Gregarious", mult: 0.55 }
+      - { if: "actor.education:Diplomacy", mult: 0.6 }
+      - { if: "actor.trait:Shy", mult: 2.2 }
+    outcomes:
+      - id: sworn_conspirator
+        result: success
+        weight: 65
+        event_type: intrigue
+        tone: epic
+        text:
+          - "Over hushed cups of {culture.drink} in {city.name}, {actor.name} won over {co.name} to join their hidden circle."
+      - id: cold_shoulder
+        result: failure
+        weight: 35
+        event_type: intrigue
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 12, reason: "being rebuffed by nervous courtiers" }
+        text:
+          - "Every courtier {actor.name} sounded out in {city.name} grew pale and hurried away, leaving {actor.name} plotting alone."
+
+  - id: core.action.dig_up_dirt
+    title: Uncover Compromising Ledgers
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_blackmail]
+    base_cost: 6.5
+    drama_weight: 8.0
+    tags: [intrigue, secret]
+    cost_modifiers:
+      - { if: "actor.education:Intrigue", mult: 0.5 }
+      - { if: "actor.trait:Paranoid", mult: 0.7 }
+      - { if: "actor.trait:Careless", mult: 2.0 }
+    outcomes:
+      - id: found_leverage
+        result: success
+        weight: 70
+        event_type: intrigue
+        tone: epic
+        text:
+          - "Prying through dusty clerk-scrolls in {city.name}, {actor.name} unearthed damning correspondence ripe for leverage."
+      - id: caught_snooping
+        result: failure
+        weight: 30
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: damage_reputation, who: actor, amount: light }
+          - { op: add_stress, who: actor, delta: 14, reason: "nearly getting caught rifling through council archives" }
+        text:
+          - "A night clerk interrupted {actor.name} rummaging through locked drawers in {city.name}, forcing a hasty retreat empty-handed."
+
+  - id: core.action.gather_medicinal_herbs
+    title: Gather Restorative Herbs
+    requires: [in_city, "!status:imprisoned"]
+    provides: [has_remedy]
+    base_cost: 5.5
+    drama_weight: 7.4
+    tags: [ecology, medicine]
+    cost_modifiers:
+      - { if: "actor.education:Learning", mult: 0.6 }
+      - { if: "city.has_role:Physician", mult: 0.65 }
+    outcomes:
+      - id: brewed_remedy
+        result: success
+        weight: 80
+        event_type: culture
+        tone: heartwarming
+        text:
+          - "With careful guidance in {city.name}, {actor.name} collected fresh {bio.local_medicinal} and steeped a fragrant calming draft."
+      - id: spoiled_poultice
+        result: failure
+        weight: 20
+        event_type: culture
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 10, reason: "ruining a precious batch of herbal medicine" }
+        text:
+          - "The infusion of {bio.local_medicinal} boiled over in {city.name}, filling the hall with acrid smoke and forcing {actor.name} to start again."
+
+  # =========================================================================
+  # 3. FINALE / GOAL-COMPLETING ACTIONS
+  # =========================================================================
+  - id: core.action.poison_target
+    title: Slip Venom into the Goblet
+    requires: [in_city, has_target, has_poison, "!status:imprisoned"]
+    provides: [target_eliminated]
+    consumes: [has_poison]
+    base_cost: 4.5
+    drama_weight: 9.2
+    tags: [intrigue, murder, poison]
+    outcomes:
+      - id: fatal_supper
+        result: success
+        weight: 50
+        event_type: murder
+        tone: tragic
+        modifiers:
+          - { if: "actor.education:Intrigue", mult: 1.7 }
+        effects:
+          - { op: kill_person, who: target, cause: "poisoned with {bio.local_poison} by {actor.name} ({motive})" }
+          - { op: add_karma, who: actor, delta: -0.30 }
+        text:
+          - "Over {culture.dish} and {culture.drink} in {city.name}, {actor.name} slipped {bio.local_poison} into {target.name}'s cup — settling {motive} forever!"
+      - id: exposed_and_arrested
+        result: failure
+        weight: 25
+        event_type: scandal
+        tone: epic
+        modifiers:
+          - { if: "target.trait:Paranoid", mult: 2.0 }
+          - { if: "actor.trait:Careless", mult: 2.2 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: imprison_person, who: actor, duration_years: 6, reason: "caught poisoning {target.name}'s goblet in {city.name}" }
+        text:
+          - "{target.name} spotted the cloudy sheen of {bio.local_poison} in time! Guards seized {actor.name} in the banquet hall of {city.name} and threw them in chains!"
+      - id: cup_knocked_over
+        result: failure
+        weight: 25
+        event_type: intrigue
+        tone: epic
+        effects:
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: add_stress, who: actor, delta: 20, reason: "watching a meticulously poisoned goblet spill on the floor" }
+        text:
+          - "A clumsy servant bumped {target.name}'s elbow at the crucial instant in {city.name}, spilling {actor.name}'s poisoned {culture.drink} harmlessly onto the rushes!"
+
+  - id: core.action.storm_ambush_target
+    title: Ambush Under Storm Skies
+    requires: [in_city, has_target, has_weapon, "!status:imprisoned"]
+    provides: [target_eliminated]
+    consumes: [has_weapon]
+    base_cost: 5.5
+    drama_weight: 9.1
+    tags: [intrigue, murder, storm]
+    wait_until:
+      - { check: weather_is, args: { kind: bad } }
+    max_wait_years: 5
+    cost_modifiers:
+      - { if: "actor.trait:Patient", mult: 0.65 }
+      - { if: "actor.education:Martial", mult: 0.7 }
+    outcomes:
+      - id: tempest_strike
+        result: success
+        weight: 55
+        event_type: murder
+        tone: epic
+        effects:
+          - { op: kill_person, who: target, cause: "ambushed in a storm by {actor.name} ({motive})" }
+          - { op: add_karma, who: actor, delta: -0.28 }
+        text:
+          - "Waiting for foul skies over {city.name}, {actor.name} struck {target.name} down with [weapon:a] amid howling wind — settling {motive}!"
+      - id: fought_off_in_rain
+        result: failure
+        weight: 45
+        event_type: scandal
+        tone: epic
+        modifiers:
+          - { if: "target.trait:Brave", mult: 1.8 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: add_stress, who: actor, delta: 22, reason: "being beaten back in a rain-slick alley" }
+        text:
+          - "{actor.name} lunged from the storm-drenched shadows of {city.name} with [weapon:a], only for {target.name} to parry the blow and send {actor.name} fleeing into the rain!"
+
+  - id: core.action.frame_and_arrest_target
+    title: Frame Rival Before the Magistrates
+    requires: [in_city, has_target, has_blackmail, "!status:imprisoned"]
+    provides: [target_eliminated]
+    consumes: [has_blackmail]
+    base_cost: 5.0
+    drama_weight: 8.8
+    tags: [intrigue, law, arrest]
+    cost_modifiers:
+      - { if: "actor.trait:Deceptive", mult: 0.55 }
+      - { if: "actor.education:Diplomacy", mult: 0.7 }
+      - { if: "actor.trait:Kind", mult: 0.8 }
+    outcomes:
+      - id: target_thrown_in_chains
+        result: success
+        weight: 65
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: imprison_person, who: target, duration_years: 7, reason: "framed before the magistrates by {actor.name} ({motive})" }
+          - { op: damage_reputation, who: target, amount: severe }
+          - { op: gain_archenemy, who: target, target: actor }
+        text:
+          - "Laying damning papers before the magistrates of {city.name}, {actor.name} had {target.name} hauled away in iron chains — settling {motive} without spilling a drop of blood!"
+      - id: forgery_backfired
+        result: failure
+        weight: 35
+        event_type: scandal
+        tone: tragic
+        effects:
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: gain_archenemy, who: actor, target: target }
+        text:
+          - "The clerks of {city.name} spotted fresh ink on {actor.name}'s forged accusation, laughing the case out of court while {target.name} glared daggers!"
+
+  - id: core.action.launch_palace_coup
+    title: Storm the Council Hall
+    requires: [in_city, has_target, has_allies, has_weapon, "!status:imprisoned"]
+    provides: [is_ruler]
+    consumes: [has_allies, has_weapon]
+    base_cost: 5.0
+    drama_weight: 9.5
+    tags: [coup, usurpation, martial]
+    outcomes:
+      - id: throne_seized
+        result: success
+        weight: 55
+        event_type: usurpation
+        tone: epic
+        modifiers:
+          - { if: "actor.trait:Ambitious", mult: 1.6 }
+          - { if: "actor.trait:Brave", mult: 1.5 }
+        effects:
+          - { op: usurp_throne, who: actor }
+          - { op: set_epithet, who: actor, epithet: "the Iron-Seizer" }
+        text:
+          - "Backed by sworn retainers and drawn steel, {actor.name} burst into the council hall of {city.name}, toppled {target.name}, and claimed the seat of power!"
+      - id: coup_crushed
+        result: failure
+        weight: 45
+        event_type: scandal
+        tone: tragic
+        modifiers:
+          - { if: "city.has_role:Spymaster", mult: 2.0 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: imprison_person, who: actor, duration_years: 8, reason: "leading a failed palace coup against {target.name} in {city.name}" }
+        text:
+          - "Loyal guards ambushed {actor.name}'s coup inside the council hall of {city.name}, snapping shackles onto {actor.name} before a single banner could be raised!"
+
+  - id: core.action.drink_sanity_tonic
+    title: Undertake the Restorative Regimen
+    requires: [in_city, has_remedy, "!status:imprisoned"]
+    provides: [cured_of_madness]
+    consumes: [has_remedy]
+    base_cost: 4.0
+    drama_weight: 8.3
+    tags: [medicine, recovery]
+    outcomes:
+      - id: sanity_restored
+        result: success
+        weight: 80
+        event_type: court
+        tone: heartwarming
+        effects:
+          - { op: remove_status, who: actor, tag: lunatic_nudist }
+          - { op: add_stress, who: actor, delta: -45, reason: "breaking free of crippling madness" }
+          - { op: boost_reputation, who: actor, amount: moderate }
+        text:
+          - "Drinking the steeped {bio.local_medicinal} tonic in {city.name}, {actor.name} felt the fog lift at last and triumphantly donned fine {culture.attire} before a cheering hall!"
+      - id: bitter_relapse
+        result: failure
+        weight: 20
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: add_stress, who: actor, delta: 15, reason: "a foul-tasting tonic failing to soothe a racing mind" }
+        text:
+          - "After one sip of the bitter {bio.local_medicinal} draft in {city.name}, {actor.name} hurled the cup through a tapestry and declared the potion a conspiracy of tailors!"
+
+  - id: core.action.bribe_chroniclers
+    title: Commission Flattering Chronicles
+    requires: [in_city, has_gold, "!status:imprisoned"]
+    provides: [reputation_restored]
+    consumes: [has_gold]
+    base_cost: 5.5
+    drama_weight: 7.7
+    tags: [court, reputation, intrigue]
+    cost_modifiers:
+      - { if: "actor.trait:Deceptive", mult: 0.65 }
+      - { if: "actor.trait:Honest", mult: 3.0 }
+    outcomes:
+      - id: polished_reputation
+        result: success
+        weight: 75
+        event_type: culture
+        tone: triumphant
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+          - { op: boost_reputation, who: actor, amount: severe }
+          - { op: remove_status, who: actor, tag: wanted }
+          - { op: remove_status, who: actor, tag: suspected_conspirator }
+        text:
+          - "With a generous sack of gold to the scribes and bards of {city.name}, {actor.name} saw every dark rumor scrubbed from memory and replaced with glowing ballads!"
+      - id: mocking_ballad
+        result: failure
+        weight: 25
+        event_type: rumor
+        tone: epic
+        effects:
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "The cheeky bards of {city.name} took {actor.name}'s silver and promptly composed a hilarious ballad about how desperately {actor.name} tried to buy praise!"
+
+  - id: core.action.heroic_charity
+    title: Host a Grand Public Relief Feast
+    requires: [in_city, has_gold, "!status:imprisoned"]
+    provides: [reputation_restored]
+    consumes: [has_gold]
+    base_cost: 5.5
+    drama_weight: 7.8
+    tags: [festival, reputation, heartwarming]
+    cost_modifiers:
+      - { if: "actor.trait:Kind", mult: 0.55 }
+      - { if: "actor.trait:Generous", mult: 0.5 }
+      - { if: "actor.trait:Greedy", mult: 2.8 }
+    outcomes:
+      - id: cheered_by_citizens
+        result: success
+        weight: 85
+        event_type: festival
+        tone: heartwarming
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+          - { op: boost_reputation, who: actor, amount: severe }
+          - { op: add_karma, who: actor, delta: 0.25 }
+          - { op: remove_status, who: actor, tag: wanted }
+          - { op: remove_status, who: actor, tag: suspected_conspirator }
+        text:
+          - "Opening tables laden with {culture.dish} and {culture.drink} in the main square of {city.name}, {actor.name} won back every heart in the realm!"
+      - id: feast_rainout
+        result: failure
+        weight: 15
+        event_type: festival
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 10, reason: "watching a lavish charity feast get washed out" }
+        text:
+          - "A sudden downpour soaked the banquet tables {actor.name} laid out in {city.name}, spoiling the {culture.dish} before the crowds arrived."
+
+  - id: core.action.forge_legendary_item
+    title: Forge the Masterwork
+    requires: [in_city, has_gold, "!status:imprisoned"]
+    provides: [owns_masterwork]
+    consumes: [has_gold]
+    base_cost: 5.0
+    drama_weight: 8.6
+    tags: [craft, artifact, triumph]
+    outcomes:
+      - id: masterpiece_complete
+        result: success
+        weight: 80
+        event_type: discovery
+        tone: triumphant
+        effects:
+          - { op: grant_gold, who: actor, delta: -80 }
+          - { op: spawn_artifact, owner: actor, name: "[relic_name]", material: "[relic_mat]", engraving: "Commissioned in {city.name} by {actor.name} in year {year}" }
+          - { op: boost_reputation, who: actor, amount: moderate }
+        text:
+          - "After months at the glowing hearths of {city.name}, {actor.name} unveiled [relic_name], wrought in gleaming [relic_mat] to awestruck applause!"
+      - id: cracked_in_quench
+        result: failure
+        weight: 20
+        event_type: scandal
+        tone: tragic
+        effects:
+          - { op: add_stress, who: actor, delta: 22, reason: "watching a masterwork crack in the quench" }
+        text:
+          - "A sharp crack echoed through the workshop of {city.name} as the [relic_mat] split in the cooling trough, forcing {actor.name} to salvage what they could!"
+
+  - id: core.action.reclaim_by_stealth
+    title: Liberate the Stolen Heirloom
+    requires: [in_city, has_target, has_allies, "!status:imprisoned"]
+    provides: [heirloom_reclaimed]
+    consumes: [has_allies]
+    base_cost: 5.0
+    drama_weight: 8.7
+    tags: [intrigue, heist, artifact]
+    outcomes:
+      - id: heirloom_recovered
+        result: success
+        weight: 65
+        event_type: intrigue
+        tone: triumphant
+        effects:
+          - { op: steal_artifact, from: target, to: actor }
+          - { op: boost_reputation, who: actor, amount: light }
+        text:
+          - "With {co.name} keeping watch outside {target.name}'s manor in {city.name}, {actor.name} slipped inside and reclaimed what had been stolen!"
+      - id: caught_in_manor
+        result: failure
+        weight: 35
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: add_status, who: actor, tag: wanted, label: "Wanted by the Watch", duration_years: 6 }
+        text:
+          - "Hounds bayed across {target.name}'s courtyard in {city.name}, forcing {actor.name} to leap the garden wall without the stolen heirloom!"

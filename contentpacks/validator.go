@@ -32,6 +32,10 @@ var BuiltinEffectOps = map[string]bool{
 	"add_tradition":        true,
 	"start_feud":           true,
 	"kill_person":          true,
+	"imprison_person":      true,
+	"release_person":       true,
+	"steal_artifact":       true,
+	"record_grudge":        true,
 	"schedule_followup":    true,
 }
 
@@ -54,6 +58,8 @@ var BuiltinPredicates = map[string]bool{
 	"target_is_ruler":     true,
 	"actor_min_stress":    true,
 	"target_min_stress":   true,
+	"actor_has_grudge":    true,
+	"actor_has_vow":       true,
 	"city_has_role":       true,
 	"culture_has_fungi":   true,
 }
@@ -72,10 +78,11 @@ var KnownTraits = map[string]bool{
 
 // KnownVarPrefixes lists valid top-level template placeholder namespaces.
 var KnownVarPrefixes = map[string]bool{
-	"actor": true, "target": true, "city": true, "culture": true,
+	"actor": true, "target": true, "co": true, "city": true, "culture": true,
 	"bio": true, "weather": true, "world": true, "house": true,
 	"ruin": true, "year": true, "place": true, "drink": true,
 	"attire": true, "dish": true, "event": true, "totem": true,
+	"motive": true, "grudge": true,
 	"first_msg": true, "last_msg": true,
 }
 
@@ -355,6 +362,125 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 								}
 							}
 						}
+					}
+					for _, pv := range eff.Params {
+						if s, ok := pv.(string); ok && (strings.Contains(s, "#") || strings.Contains(s, "{")) {
+							checkTemplate(pid, file, s)
+						}
+					}
+				}
+			}
+		}
+
+		// Collect all actions across loaded packs for static GOAP reachability checks.
+		var allActions []ActionDef
+		for _, op := range packs {
+			allActions = append(allActions, op.Actions...)
+		}
+
+		// Validate GOAP goals.
+		for _, g := range p.Goals {
+			file := g.SourceFile
+			if g.ID == "" {
+				issues = append(issues, LintIssue{
+					Severity: "error", PackID: pid, File: file, Message: "GOAP goal missing required id",
+				})
+			}
+			if !validMagic[g.MinMagic] {
+				issues = append(issues, LintIssue{
+					Severity: "error", PackID: pid, File: file,
+					Message: fmt.Sprintf("GOAP goal %q has invalid magic_min %q", g.ID, g.MinMagic),
+				})
+			}
+			if len(g.Desired) == 0 {
+				issues = append(issues, LintIssue{
+					Severity: "error", PackID: pid, File: file,
+					Message: fmt.Sprintf("GOAP goal %q must define at least one desired fact", g.ID),
+				})
+			} else if !CheckGoalReachability(g, allActions) {
+				issues = append(issues, LintIssue{
+					Severity: "warning", PackID: pid, File: file,
+					Message: fmt.Sprintf("GOAP goal %q desired facts %v are not reachable from loaded actions", g.ID, g.Desired),
+				})
+			}
+			for _, cond := range g.When {
+				if !validPreds[cond.Check] {
+					issues = append(issues, LintIssue{
+						Severity: "warning", PackID: pid, File: file,
+						Message: fmt.Sprintf("GOAP goal %q uses unknown condition check %q", g.ID, cond.Check),
+					})
+				}
+			}
+			for _, tpl := range g.MotiveTemplates {
+				checkTemplate(pid, file, tpl)
+			}
+		}
+
+		// Validate GOAP actions.
+		validResults := map[string]bool{"": true, "success": true, "messy": true, "failure": true, "abort": true}
+		for _, act := range p.Actions {
+			file := act.SourceFile
+			if act.ID == "" {
+				issues = append(issues, LintIssue{
+					Severity: "error", PackID: pid, File: file, Message: "GOAP action missing required id",
+				})
+			}
+			if !validMagic[act.MinMagic] {
+				issues = append(issues, LintIssue{
+					Severity: "error", PackID: pid, File: file,
+					Message: fmt.Sprintf("GOAP action %q has invalid magic_min %q", act.ID, act.MinMagic),
+				})
+			}
+			if len(act.Provides) == 0 {
+				issues = append(issues, LintIssue{
+					Severity: "warning", PackID: pid, File: file,
+					Message: fmt.Sprintf("GOAP action %q has no provides facts (planner will never pick it)", act.ID),
+				})
+			}
+			if len(act.Outcomes) == 0 {
+				issues = append(issues, LintIssue{
+					Severity: "error", PackID: pid, File: file,
+					Message: fmt.Sprintf("GOAP action %q must define at least one outcome", act.ID),
+				})
+			}
+			for _, cond := range append(append([]ConditionDef(nil), act.When...), act.WaitUntil...) {
+				if !validPreds[cond.Check] {
+					issues = append(issues, LintIssue{
+						Severity: "warning", PackID: pid, File: file,
+						Message: fmt.Sprintf("GOAP action %q uses unknown condition check %q", act.ID, cond.Check),
+					})
+				}
+			}
+			for _, out := range act.Outcomes {
+				if !validResults[strings.ToLower(strings.TrimSpace(out.Result))] {
+					issues = append(issues, LintIssue{
+						Severity: "error", PackID: pid, File: file,
+						Message: fmt.Sprintf("GOAP action %q outcome %q has invalid result %q", act.ID, out.ID, out.Result),
+					})
+				}
+				for _, cond := range out.When {
+					if !validPreds[cond.Check] {
+						issues = append(issues, LintIssue{
+							Severity: "warning", PackID: pid, File: file,
+							Message: fmt.Sprintf("GOAP action %q outcome %q uses unknown condition check %q", act.ID, out.ID, cond.Check),
+						})
+					}
+				}
+				if len(out.Text) == 0 {
+					issues = append(issues, LintIssue{
+						Severity: "error", PackID: pid, File: file,
+						Message: fmt.Sprintf("GOAP action %q outcome %q has no text templates", act.ID, out.ID),
+					})
+				}
+				for _, tpl := range out.Text {
+					checkTemplate(pid, file, tpl)
+				}
+				for _, eff := range out.Effects {
+					if !validEffects[eff.Op] {
+						issues = append(issues, LintIssue{
+							Severity: "error", PackID: pid, File: file,
+							Message: fmt.Sprintf("GOAP action %q outcome %q uses unknown effect op %q", act.ID, out.ID, eff.Op),
+						})
 					}
 					for _, pv := range eff.Params {
 						if s, ok := pv.(string); ok && (strings.Contains(s, "#") || strings.Contains(s, "{")) {

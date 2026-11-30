@@ -82,6 +82,8 @@ type Civ struct {
 	Plagues         []*Plague
 	Festivals       []*Festival
 	RecentDisasters []DisasterRecord
+	GOAPArcs        []*GOAPArc // Dynamic Goal-Oriented Action Planning character schemes & quests
+	nextGOAPArcID   int
 	lastCultExpYr   int64
 	lastCultCount  int
 	Relationships  map[ObjectReference]map[ObjectReference]int
@@ -344,8 +346,9 @@ func (m *Civ) Tick() {
 	m.tickFestivals()
 	m.tickFolklore()
 
-	// Run declarative data-driven Storylets from enabled content packs!
+	// Run declarative data-driven Storylets and dynamic GOAP character plan graphs!
 	m.tickStorylets()
+	m.tickGOAP()
 
 	// Keep Archive world registries synchronized.
 	m.Archive.SyncWorldState(m)

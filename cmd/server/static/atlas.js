@@ -107,6 +107,7 @@ async function openPersonBio(id) {
         </div>
 
         ${(p.upbringing_notes && p.upbringing_notes.length) ? `<div class="ld-section-lbl">Formative Upbringing</div><div class="ld-meta" style="color:var(--ink-body);">${p.upbringing_notes.map(n => '• ' + escHtml(n)).join('<br/>')}</div>` : ''}
+        ${(p.grudges && p.grudges.length) ? `<div class="ld-section-lbl">Personal Grudges</div><div class="ld-meta" style="color:#fca5a5;">${p.grudges.map(g => `• Against <span class="ld-link" onclick="openPersonBio(${g.against_id})">${escHtml(g.against_name)}</span>: ${escHtml(g.reason)} (Yr ${g.year})`).join('<br/>')}</div>` : ''}
         ${(p.vows && p.vows.length) ? `<div class="ld-section-lbl">Sworn Vows</div><div class="ld-meta" style="color:var(--ink-body);">${p.vows.map(v => '• ' + escHtml(v.description)).join('<br/>')}</div>` : ''}
         ${(p.artifacts && p.artifacts.length) ? `<div class="ld-section-lbl">Heirlooms</div><div class="ld-meta" style="color:var(--gold-bright);">${escHtml(p.artifacts.join(', '))}</div>` : ''}
       </div>
@@ -365,8 +366,8 @@ async function loadLegendsTab() {
 
     } else if (legendsTab === 'intrigue') {
       renderSubFilters([
-        {id:'all', label:'Courts & Councils'}, {id:'schemes', label:'Conspiracies'},
-        {id:'secrets', label:'Secrets & Hooks'}, {id:'rumors', label:'Rumors'}
+        {id:'all', label:'Courts & Councils'}, {id:'plans', label:'Plan Graphs (GOAP)'},
+        {id:'schemes', label:'Conspiracies'}, {id:'secrets', label:'Secrets & Hooks'}, {id:'rumors', label:'Rumors'}
       ]);
       const data = await fetch('api/intrigue').then(r => r.json());
       if (legendsSubFilter === 'all') {
@@ -384,6 +385,29 @@ async function loadLegendsTab() {
               <div class="ld-meta" style="color:var(--ink-body); margin-top:4px;">• <strong>${escHtml(cm.title)}</strong>: <span class="ld-link" onclick="openPersonBio(${cm.person_id})">${escHtml(cm.person_name)}</span> <span class="ld-badge ${cm.agenda==='Benevolent'?'triumphant':(cm.agenda==='Conspiring'||cm.agenda==='Corrupting'?'tragic':'')}">${escHtml(cm.agenda)}</span></div>
             `).join('')}
           </div>`).join('') : '<div class="ld-meta">No royal courts or tribal councils active yet.</div>';
+      } else if (legendsSubFilter === 'plans') {
+        const arcs = (data.goap_arcs || []).slice().reverse();
+        const badgeFor = st => st==='Succeeded' ? 'triumphant' : (st==='Disrupted'||st==='Failed' ? 'tragic' : (st==='Active' ? 'magic' : 'epic'));
+        const stepIcon = st => st==='succeeded' ? '✓' : (st==='messy' ? '⚠' : (st==='failed' ? '✗' : (st==='disrupted' ? '⚡' : '⏳')));
+        const stepCls = st => st==='succeeded' ? 'triumphant' : (st==='messy' ? 'epic' : (st==='failed'||st==='disrupted' ? 'tragic' : 'magic'));
+        ldBody.innerHTML = arcs.length ? arcs.map(a => {
+          const pastPills = (a.steps || []).map(s => `<span class="ld-badge ${stepCls(s.status)}" title="${escHtml(s.message||'')}">${stepIcon(s.status)} ${escHtml(s.title)}</span>`);
+          const nextPills = (a.planned_titles || []).map(t => `<span class="ld-badge" style="opacity:0.75;">⏳ ${escHtml(t)}</span>`);
+          const chainHtml = pastPills.concat(nextPills).join(' <span style="color:var(--ink-muted);">→</span> ');
+          return `
+          <div class="ld-card">
+            <div class="ld-title">${escHtml(a.goal_title)} <span class="ld-badge ${badgeFor(a.status)}">${escHtml(a.status)}</span>${a.replans > 0 ? `<span class="ld-badge epic">Replanned ×${a.replans}</span>` : ''}${a.publicly_exposed ? `<span class="ld-badge tragic">Exposed!</span>` : ''}</div>
+            <div class="ld-meta">
+              <span class="ld-link" onclick="openPersonBio(${a.actor_id})">${escHtml(a.actor_name)}</span>${a.target_id ? ` → <span class="ld-link" onclick="openPersonBio(${a.target_id})">${escHtml(a.target_name)}</span>` : ''}
+              ${a.city_name ? ' · ' + escHtml(a.city_name) : ''} · Years ${a.start_year}–${a.end_year || 'ongoing'}
+            </div>
+            <div class="ld-meta" style="color:var(--ink-body); margin-top:3px;"><strong>Motive:</strong> ${escHtml(a.motive)}</div>
+            ${(a.co_conspirator_names && a.co_conspirator_names.length) ? `<div class="ld-meta"><strong>Accomplices:</strong> ${escHtml(a.co_conspirator_names.join(', '))}</div>` : ''}
+            ${a.exposure_note ? `<div class="ld-meta" style="color:#fca5a5; margin-top:4px;"><strong>Fallout:</strong> ${escHtml(a.exposure_note)}</div>` : ''}
+            ${chainHtml ? `<div style="margin-top:8px; line-height:1.8;">${chainHtml}</div>` : ''}
+            ${(a.steps && a.steps.length) ? `<div style="margin-top:6px; border-top:1px solid rgba(255,255,255,0.06); padding-top:6px;">${a.steps.slice(-4).map(s => `<div class="ld-meta" style="color:var(--ink-body); margin-top:3px;"><strong>Yr ${s.year}:</strong> ${escHtml(s.message)}</div>`).join('')}</div>` : ''}
+          </div>`;
+        }).join('') : '<div class="ld-meta">No dynamic GOAP plan graphs spun yet. Tick a few years to watch characters scheme and adapt!</div>';
       } else if (legendsSubFilter === 'schemes') {
         const list = data.schemes || [];
         ldBody.innerHTML = list.length ? list.map(sc => `
@@ -474,7 +498,7 @@ async function loadLegendsTab() {
             <div>
               <div class="ld-title">${escHtml(pk.name)} <span class="ld-badge">${escHtml(pk.id)} v${escHtml(pk.version||'1.0')}</span>${pk.embedded ? '<span class="ld-badge epic">Built-In</span>' : '<span class="ld-badge triumphant">Drop-In</span>'}</div>
               <div class="ld-meta">${escHtml(pk.description || '')}</div>
-              <div class="ld-meta" style="margin-top:4px;">Phrases: ${pk.phrase_keys} · Storylets: ${pk.storylet_count} · Ruins: ${pk.ruin_count} · Plagues: ${pk.plague_count} · Ballads: ${pk.ballad_count}${pk.magic_min ? ' · Magic ≥ ' + escHtml(pk.magic_min) : ''}</div>
+              <div class="ld-meta" style="margin-top:4px;">Phrases: ${pk.phrase_keys} · Storylets: ${pk.storylet_count} · Goals: ${pk.goal_count||0} · Actions: ${pk.action_count||0} · Ruins: ${pk.ruin_count} · Plagues: ${pk.plague_count} · Ballads: ${pk.ballad_count}${pk.magic_min ? ' · Magic ≥ ' + escHtml(pk.magic_min) : ''}</div>
               ${(pk.error_count > 0 || pk.warning_count > 0) ? `<div class="ld-meta" style="color:#fca5a5;">Lint: ${pk.error_count} errors, ${pk.warning_count} warnings</div>` : ''}
             </div>
             <button class="ld-fly ${pk.enabled ? '' : 'subtle'}" onclick="toggleContentPack('${escHtml(pk.id)}', ${!pk.enabled})">${pk.enabled ? 'Enabled ✓' : 'Disabled'}</button>

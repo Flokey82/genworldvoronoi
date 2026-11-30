@@ -281,13 +281,14 @@ var (
 			if rand.Intn(100) < 50 {
 				methods := []string{"stabbed", "shot", "poisoned", "strangled", "drowned", "burned", "beaten"}
 				method := methods[rand.Intn(len(methods))]
-				ev := m.killPerson(victim.p, fmt.Sprintf("(%s) being %s by %s (%s)", victim.relationOfPerson, method, p.Name(), victim.relationToPerson))
+				ev := m.killPersonWithKiller(victim.p, fmt.Sprintf("(%s) being %s by %s (%s)", victim.relationOfPerson, method, p.Name(), victim.relationToPerson), p)
 				if !p.Traits.HasTrait(geneticshuman.TraitCareful) {
 					changeOptsBadDeeds(p, -0.9, -0.1, ev)
 				}
 			} else {
 				ev := m.History.AddEvent("Cruelty", fmt.Sprintf("%s (%s) was attacked by %s (%s)", victim.p.Name(), victim.relationOfPerson, p.Name(), victim.relationToPerson), p.Ref())
 				victim.p.Opinions.AddOpinion(p, -1.0, ev)
+				victim.p.AddGrudge(p, "attempted murder", m.History.GetYear(), 0.95)
 				if !p.Traits.HasTrait(geneticshuman.TraitCareful) {
 					changeOptsBadDeeds(p, -0.7, 0.1, ev)
 					p.Popularity.Add(-0.4)
@@ -320,11 +321,14 @@ var (
 			}
 			ev := m.History.AddEvent("Cruelty", fmt.Sprintf("%s (%s) was cruel to %s (%s)", p.Name(), victim.relationToPerson, victim.p.Name(), victim.relationOfPerson), p.Ref())
 			victim.p.Opinions.AddOpinion(p, -0.7, ev)
+			victim.p.AddGrudge(p, "cruel mistreatment", m.History.GetYear(), 0.55)
 
 			if len(victim.p.Artifacts) > 0 && rand.Intn(100) < 50 {
 				art := victim.p.Artifacts[rand.Intn(len(victim.p.Artifacts))]
 				victim.p.transferArtifact(m, art, p)
 				m.History.AddEvent("Artifact", fmt.Sprintf("%s was stolen from %s by %s", art.NameWithArticle(), victim.p.Name(), p.Name()), p.Ref())
+				victim.p.AddGrudge(p, fmt.Sprintf("stole %s", art.NameWithArticle()), m.History.GetYear(), 0.85)
+				m.addVow(victim.p, VowReclaimHeirloom, p.Ref(), p.Name(), fmt.Sprintf("reclaim %s stolen by %s", art.NameWithArticle(), p.Name()))
 			}
 
 			if !p.Traits.HasTrait(geneticshuman.TraitCareful) {
@@ -484,6 +488,9 @@ var (
 						person.transferArtifact(m, art, p)
 						p.Opinions.AddOpinion(person, 0.7, ev)
 						p.Karma.Add(0.7)
+					} else {
+						p.AddGrudge(person, fmt.Sprintf("kept their lost %s", art.Name), m.History.GetYear(), 0.70)
+						m.addVow(p, VowReclaimHeirloom, person.Ref(), person.Name(), fmt.Sprintf("reclaim %s kept by %s", art.NameWithArticle(), person.Name()))
 					}
 				}
 			}
@@ -641,6 +648,7 @@ var (
 			child := children[rand.Intn(min(len(children), 4))]
 			ev := m.History.AddEvent("Child Cruelty", fmt.Sprintf("%s bullied %s", p.Name(), child.Name()), p.Ref())
 			child.Opinions.AddOpinion(p, -1.0, ev)
+			child.AddGrudge(p, "bitter childhood bullying", m.History.GetYear(), 0.50)
 			changeOptsBadDeeds(p, -0.7, 0.15, ev)
 		},
 	}

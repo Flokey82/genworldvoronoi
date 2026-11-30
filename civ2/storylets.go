@@ -553,6 +553,21 @@ func (m *Civ) evaluateOneCondition(c contentpacks.ConditionDef, ctx *StoryletCon
 	case "target_min_stress":
 		target := ctx.People["target"]
 		return target != nil && target.Stress >= asFloat(c.Args["min"], 50)
+	case "actor_has_grudge":
+		actor := ctx.People["actor"]
+		return actor != nil && len(actor.Grudges) > 0
+	case "actor_has_vow":
+		actor := ctx.People["actor"]
+		want, _ := c.Args["kind"].(string)
+		if actor == nil {
+			return false
+		}
+		for _, v := range actor.Vows {
+			if v != nil && v.ResolvedYear == 0 && (want == "" || strings.EqualFold(string(v.Kind), want)) {
+				return true
+			}
+		}
+		return false
 	case "city_has_role":
 		roleName, _ := c.Args["role"].(string)
 		return m.cityHasCourtRole(ctx.Cities["city"], roleName)
@@ -701,6 +716,34 @@ func (m *Civ) evalWeightMod(expr string, ctx *StoryletContext) bool {
 		}
 	case "city.has_role":
 		return m.cityHasCourtRole(ctx.Cities["city"], rhs)
+	case "city.coastal":
+		if c := ctx.Cities["city"]; c != nil {
+			return m.isRegionCoastal(c.ID) == (rhs != "false")
+		}
+	case "actor.has_grudge":
+		if p := ctx.People["actor"]; p != nil {
+			return (len(p.Grudges) > 0) == (rhs != "false")
+		}
+	case "actor.has_vow":
+		if p := ctx.People["actor"]; p != nil {
+			for _, v := range p.Vows {
+				if v != nil && v.ResolvedYear == 0 && (rhs == "any" || rhs == "true" || strings.EqualFold(string(v.Kind), rhs)) {
+					return true
+				}
+			}
+		}
+	case "actor.has_heirloom":
+		if p := ctx.People["actor"]; p != nil {
+			return (len(p.Artifacts) > 0) == (rhs != "false")
+		}
+	case "actor.low_reputation":
+		if p := ctx.People["actor"]; p != nil {
+			return (float64(p.Popularity) < 0.45) == (rhs != "false")
+		}
+	case "actor.is_ruler":
+		if p := ctx.People["actor"]; p != nil {
+			return m.isPersonRuler(p) == (rhs != "false")
+		}
 	case "weather":
 		return m.checkWeatherCondition(rhs, ctx.RegionID)
 	case "disaster":
@@ -979,7 +1022,7 @@ func (m *Civ) applyStoryletEffect(eff contentpacks.EffectDef, ctx *StoryletConte
 				Label:       label,
 				SinceYear:   curY,
 				ExpiresYear: exp,
-				Source:      ctx.Storylet.Title,
+				Source:      storyTitle(ctx),
 			})
 		}
 	case "remove_status":
@@ -1013,12 +1056,14 @@ func (m *Civ) applyStoryletEffect(eff contentpacks.EffectDef, ctx *StoryletConte
 					Tag:       "deposed",
 					Label:     "Deposed Ruler",
 					SinceYear: m.Geo.Calendar.GetYear(),
-					Source:    ctx.Storylet.Title,
+					Source:    storyTitle(ctx),
 				})
 				if oldLeader.Opinions != nil {
 					oldLeader.Opinions.AddOpinion(usurper, -0.95, nil)
 				}
+				oldLeader.AddGrudge(usurper, "usurped their throne", m.Geo.Calendar.GetYear(), 1.0)
 				m.Archive.RecordPerson(oldLeader)
+				m.onPersonDeposed(oldLeader, usurper, city, eventID)
 			}
 		}
 	case "gain_archenemy":
@@ -1129,7 +1174,70 @@ func (m *Civ) applyStoryletEffect(eff contentpacks.EffectDef, ctx *StoryletConte
 			if cause == "" {
 				cause = "a sudden tragedy"
 			}
-			m.killPerson(p, cause)
+			m.killPersonWithKiller(p, cause, ctx.People["actor"])
+		}
+	case "imprison_person":
+		if p := resolvePerson("who"); p != nil && !p.Dead() {
+			dur := int64(asFloat(eff.Params["duration_years"], 5))
+			if dur <= 0 {
+				dur = 5
+			}
+			reason := expandStr("reason")
+			if reason == "" {
+				reason = "arrested by the city watch"
+			}
+			curY := m.Geo.Calendar.GetYear()
+			p.AddStatus(PersonStatus{
+				Tag:         "imprisoned",
+				Label:       "Imprisoned",
+				SinceYear:   curY,
+				ExpiresYear: curY + dur,
+				Source:      reason,
+			})
+			p.Popularity.Add(-0.20)
+			m.Archive.RecordPerson(p)
+			// Trigger cross-scheme disruption if the arrested person was scheming or a co-conspirator!
+			perp := ctx.People["actor"]
+			if perp == p {
+				perp = nil
+			}
+			m.onPersonIncapacitated(p, "imprisoned", reason, perp, eventID)
+		}
+	case "release_person":
+		if p := resolvePerson("who"); p != nil && !p.Dead() {
+			p.RemoveStatus("imprisoned")
+			m.Archive.RecordPerson(p)
+		}
+	case "steal_artifact":
+		from := resolvePerson("from")
+		to := resolvePerson("to")
+		if from != nil && to != nil && from != to && !to.Dead() && len(from.Artifacts) > 0 {
+			art := from.Artifacts[0]
+			from.transferArtifact(m, art, to)
+			from.AddGrudge(to, fmt.Sprintf("stole %s", art.NameWithArticle()), m.Geo.Calendar.GetYear(), 0.85)
+			if from.Opinions != nil {
+				from.Opinions.AddOpinion(to, -0.80, nil)
+			}
+			m.Archive.RecordPerson(from)
+			m.Archive.RecordPerson(to)
+		}
+	case "record_grudge":
+		who := resolvePerson("who")
+		against := resolvePerson("against")
+		if against == nil {
+			against = ctx.People["target"]
+		}
+		reason := expandStr("reason")
+		if reason == "" {
+			reason = "a bitter slight"
+		}
+		sev := asFloat(eff.Params["severity"], 0.65)
+		if who != nil && against != nil && who != against && !who.Dead() {
+			who.AddGrudge(against, reason, m.Geo.Calendar.GetYear(), sev)
+			if who.Opinions != nil {
+				who.Opinions.AddOpinion(against, -0.55*sev, nil)
+			}
+			m.Archive.RecordPerson(who)
 		}
 	case "schedule_followup":
 		targetEvent, _ := eff.Params["event"].(string)

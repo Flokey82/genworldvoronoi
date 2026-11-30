@@ -10,7 +10,9 @@ packs/my_cool_pack/
 ├── phrases/*.yaml           # Alternative phrasings & #grammar# symbols (merged with core!)
 ├── generators/*.yaml        # Nested genstory-style sub-generators (shop_name, tavern_name, books, etc.)
 ├── registries/*.yaml        # Additional ruins, plagues, and ballads
-└── events/*.yaml            # Declarative storylets (triggers, assign:, roles, outcomes, effects, follow-ups)
+├── events/*.yaml            # Declarative storylets (triggers, assign:, roles, outcomes, effects, follow-ups)
+├── goals/*.yaml             # GOAP character goals (desired facts, priority modifiers, motives)
+└── actions/*.yaml           # Modular GOAP action blocks (requires/provides/consumes, cost_modifiers, outcomes)
 ```
 
 > Both `.yaml`/`.yml` and `.json` files are supported automatically.
@@ -92,6 +94,14 @@ Storylets support full conditional branching, world-state triggers, persistent t
 - `start_feud`: `{ who: actor, target: target, cause: "..." }`
 - `kill_person`: `{ who: target, cause: "..." }`
 - `schedule_followup`: `{ event: pack.followup_id, delay_min: 1, delay_max: 4, wait_until: [...], max_wait_years: 6, on_timeout: pack.timeout_id }`
+
+## GOAP Dynamic Story Plans (`goals/*.yaml` & `actions/*.yaml`)
+
+In addition to hand-authored storylets, characters can dynamically **synthesize their own multi-step story graphs** using a personality-weighted **A\* GOAP Planner**:
+
+- **Goals (`goals/*.yaml`)**: Declare `desired:` symbolic facts (e.g. `[target_eliminated]`, `[is_ruler]`, `[cured_of_madness]`, `[reputation_restored]`, `[owns_masterwork]`, `[heirloom_reclaimed]`), `priority_modifiers:` (driven by real personal `Grudges`, `Vows`, `Statuses`, and `Traits`), and `motive_templates:`.
+- **Modular Action Blocks (`actions/*.yaml`)**: Declare `requires:` (with `!fact` negation), `provides:` / `consumes:`, `base_cost:` + `cost_modifiers:` (so an Honest noble pawns an heirloom while a Deceptive schemer raids the tax vault, and a coastal smuggler from `maritime_tales` runs contraband!), optional `wait_until:` / `recruits_co_conspirator: true`, and branching `outcomes:` (`result: success | messy | failure | abort`).
+- **Dynamic Re-Planning & Cross-Scheme Collisions**: If a step fails, the actor blacklists it and re-runs A\* to pivot around the setback. If another character kills, arrests (`imprison_person`), or deposes an active schemer, accomplice, or target (e.g., an assassin getting killed over a stolen goat!), colliding schemes dynamically disrupt — either exposing the half-finished plot and disgracing co-conspirators, flipping an arrested accomplice under interrogation, or sparking a fresh grudge for a stolen kill!
 
 ## Go Plugin Hooks (Optional)
 

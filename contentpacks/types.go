@@ -234,20 +234,144 @@ func (e *EffectDef) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// OutcomeDef represents one conditional branch of a declarative Storylet.
+// OutcomeDef represents one conditional branch of a declarative Storylet or GOAP Action.
 // Authors can gate specific branches with `when:` (e.g. only if weather is a storm,
 // actor is careless, or actor has a tagged status) and mark a `fallback: true` branch!
 type OutcomeDef struct {
-	ID        string         `yaml:"id" json:"id"`
-	Weight    float64        `yaml:"weight" json:"weight"`
-	Fallback  bool           `yaml:"fallback,omitempty" json:"fallback,omitempty"` // Used only if no conditional/normal outcome is eligible
-	EventType string         `yaml:"event_type,omitempty" json:"event_type,omitempty"`
-	Tone      string         `yaml:"tone,omitempty" json:"tone,omitempty"`
-	Tags      []string       `yaml:"tags,omitempty" json:"tags,omitempty"`
-	When      []ConditionDef `yaml:"when,omitempty" json:"when,omitempty"`
-	Modifiers []WeightModDef `yaml:"modifiers,omitempty" json:"modifiers,omitempty"`
-	Effects   []EffectDef    `yaml:"effects,omitempty" json:"effects,omitempty"`
-	Text      []string       `yaml:"text" json:"text"`
+	ID          string         `yaml:"id" json:"id"`
+	Weight      float64        `yaml:"weight" json:"weight"`
+	Result      string         `yaml:"result,omitempty" json:"result,omitempty"`             // GOAP actions: "success" (default), "messy", "failure", "abort"
+	Fallback    bool           `yaml:"fallback,omitempty" json:"fallback,omitempty"`         // Used only if no conditional/normal outcome is eligible
+	EventType   string         `yaml:"event_type,omitempty" json:"event_type,omitempty"`
+	Tone        string         `yaml:"tone,omitempty" json:"tone,omitempty"`
+	Tags        []string       `yaml:"tags,omitempty" json:"tags,omitempty"`
+	When        []ConditionDef `yaml:"when,omitempty" json:"when,omitempty"`
+	Modifiers   []WeightModDef `yaml:"modifiers,omitempty" json:"modifiers,omitempty"`
+	Effects     []EffectDef    `yaml:"effects,omitempty" json:"effects,omitempty"`
+	AddFacts    []string       `yaml:"add_facts,omitempty" json:"add_facts,omitempty"`       // Extra GOAP symbolic facts added by this outcome
+	RemoveFacts []string       `yaml:"remove_facts,omitempty" json:"remove_facts,omitempty"` // Extra GOAP symbolic facts removed by this outcome
+	Text        []string       `yaml:"text" json:"text"`
+}
+
+// GoalDef defines a declarative GOAP character goal (loaded from goals/*.yaml).
+// Characters adopt goals driven by their vows, grudges, statuses, and traits,
+// then use the A* GOAP planner to assemble a personalized multi-step Action graph!
+type GoalDef struct {
+	ID                string            `yaml:"id" json:"id"`
+	PackID            string            `yaml:"-" json:"pack_id"`
+	SourceFile        string            `yaml:"-" json:"source_file,omitempty"`
+	Title             string            `yaml:"title" json:"title"`
+	Description       string            `yaml:"description,omitempty" json:"description,omitempty"`
+	MinMagic          string            `yaml:"magic_min,omitempty" json:"magic_min,omitempty"`
+	Priority          float64           `yaml:"priority" json:"priority"`
+	DramaWeight       float64           `yaml:"drama_weight,omitempty" json:"drama_weight,omitempty"`
+	Tags              []string          `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Desired           []string          `yaml:"desired" json:"desired"`
+	TargetRole        string            `yaml:"target_role,omitempty" json:"target_role,omitempty"` // "", "none", "rival", "ruler", "thief"
+	ActorFilter       RoleFilter        `yaml:"actor_filter,omitempty" json:"actor_filter,omitempty"`
+	When              []ConditionDef    `yaml:"when,omitempty" json:"when,omitempty"`
+	PriorityModifiers []WeightModDef    `yaml:"priority_modifiers,omitempty" json:"priority_modifiers,omitempty"`
+	Assign            map[string]string `yaml:"assign,omitempty" json:"assign,omitempty"`
+	MotiveTemplates   []string          `yaml:"motive_templates,omitempty" json:"motive_templates,omitempty"`
+}
+
+// GoalFile allows authoring either a bare YAML list or `{ goals: [...] }`.
+type GoalFile struct {
+	Goals []GoalDef `yaml:"goals" json:"goals"`
+}
+
+func (gf *GoalFile) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.SequenceNode {
+		var list []GoalDef
+		if err := value.Decode(&list); err != nil {
+			return err
+		}
+		gf.Goals = list
+		return nil
+	}
+	type rawGF GoalFile
+	var r rawGF
+	if err := value.Decode(&r); err != nil {
+		return err
+	}
+	*gf = GoalFile(r)
+	return nil
+}
+
+func (gf *GoalFile) UnmarshalJSON(data []byte) error {
+	var list []GoalDef
+	if err := json.Unmarshal(data, &list); err == nil {
+		gf.Goals = list
+		return nil
+	}
+	type rawGF GoalFile
+	var r rawGF
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*gf = GoalFile(r)
+	return nil
+}
+
+// ActionDef defines a reusable GOAP building block (loaded from actions/*.yaml).
+// Any drop-in pack can contribute new actions that existing goals automatically discover!
+type ActionDef struct {
+	ID                   string            `yaml:"id" json:"id"`
+	PackID               string            `yaml:"-" json:"pack_id"`
+	SourceFile           string            `yaml:"-" json:"source_file,omitempty"`
+	Title                string            `yaml:"title" json:"title"`
+	MinMagic             string            `yaml:"magic_min,omitempty" json:"magic_min,omitempty"`
+	DramaWeight          float64           `yaml:"drama_weight,omitempty" json:"drama_weight,omitempty"`
+	Tags                 []string          `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Requires             []string          `yaml:"requires,omitempty" json:"requires,omitempty"`   // Symbolic preconditions (supports !fact)
+	Provides             []string          `yaml:"provides,omitempty" json:"provides,omitempty"`   // Symbolic facts expected upon success
+	Consumes             []string          `yaml:"consumes,omitempty" json:"consumes,omitempty"`   // Symbolic facts spent upon success
+	BaseCost             float64           `yaml:"base_cost" json:"base_cost"`                     // Base A* cost (>= 1)
+	CostModifiers        []WeightModDef    `yaml:"cost_modifiers,omitempty" json:"cost_modifiers,omitempty"`
+	When                 []ConditionDef    `yaml:"when,omitempty" json:"when,omitempty"`
+	WaitUntil            []ConditionDef    `yaml:"wait_until,omitempty" json:"wait_until,omitempty"`
+	MaxWaitYears         int               `yaml:"max_wait_years,omitempty" json:"max_wait_years,omitempty"`
+	RecruitsCoConspirator bool             `yaml:"recruits_co_conspirator,omitempty" json:"recruits_co_conspirator,omitempty"`
+	Assign               map[string]string `yaml:"assign,omitempty" json:"assign,omitempty"`
+	Outcomes             []OutcomeDef      `yaml:"outcomes" json:"outcomes"`
+}
+
+// ActionFile allows authoring either a bare YAML list or `{ actions: [...] }`.
+type ActionFile struct {
+	Actions []ActionDef `yaml:"actions" json:"actions"`
+}
+
+func (af *ActionFile) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.SequenceNode {
+		var list []ActionDef
+		if err := value.Decode(&list); err != nil {
+			return err
+		}
+		af.Actions = list
+		return nil
+	}
+	type rawAF ActionFile
+	var r rawAF
+	if err := value.Decode(&r); err != nil {
+		return err
+	}
+	*af = ActionFile(r)
+	return nil
+}
+
+func (af *ActionFile) UnmarshalJSON(data []byte) error {
+	var list []ActionDef
+	if err := json.Unmarshal(data, &list); err == nil {
+		af.Actions = list
+		return nil
+	}
+	type rawAF ActionFile
+	var r rawAF
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*af = ActionFile(r)
+	return nil
 }
 
 // GeneratorDef defines a declarative nested genstory-style text generator
@@ -388,6 +512,8 @@ type LoadedPack struct {
 	Ballads        []BalladDef
 	BalladsReplace bool
 	Storylets      []StoryletDef
+	Goals          []GoalDef
+	Actions        []ActionDef
 }
 
 // CompiledBundle is the merged, ready-to-query runtime snapshot of all enabled packs.
@@ -398,6 +524,10 @@ type CompiledBundle struct {
 	Ballads        []BalladDef
 	Storylets      []StoryletDef
 	StoryletsByID  map[string]*StoryletDef
+	Goals          []GoalDef
+	GoalsByID      map[string]*GoalDef
+	Actions        []ActionDef
+	ActionsByID    map[string]*ActionDef
 	EnabledPackIDs []string
 }
 
@@ -417,6 +547,8 @@ type PackSummary struct {
 	PhraseKeys     int      `json:"phrase_keys"`
 	GeneratorCount int      `json:"generator_count"`
 	StoryletCount  int      `json:"storylet_count"`
+	GoalCount      int      `json:"goal_count"`
+	ActionCount    int      `json:"action_count"`
 	RuinCount      int      `json:"ruin_count"`
 	PlagueCount    int      `json:"plague_count"`
 	BalladCount    int      `json:"ballad_count"`

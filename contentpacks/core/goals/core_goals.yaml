@@ -1,0 +1,130 @@
+# Core Declarative GOAP Character Goals
+# Characters adopt goals based on their real Grudges, Vows, Statuses, Reputation, and Traits,
+# then use A* over all enabled Action building blocks (core + drop-in packs!) to build a plan!
+
+goals:
+  - id: core.goal.avenge_grudge
+    title: Settle a Bitter Grudge
+    description: Eliminate or ruin a hated rival
+    priority: 16
+    drama_weight: 8.8
+    tags: [intrigue, grudge, vengeance]
+    desired: [target_eliminated]
+    target_role: rival
+    actor_filter:
+      alive: true
+      min_age: 18
+      has_status_none: [imprisoned]
+    assign:
+      petty_beast: "[animal]"
+    priority_modifiers:
+      - { if: "actor.has_grudge:true", mult: 2.8 }
+      - { if: "actor.has_vow:Vengeance", mult: 2.4 }
+      - { if: "actor.trait:Vengeful", mult: 2.0 }
+      - { if: "actor.trait:Cruel", mult: 1.7 }
+      - { if: "actor.trait:Forgiving", mult: 0.25 }
+      - { if: "actor.trait:Kind", mult: 0.35 }
+    motive_templates:
+      - "sworn vengeance because {target.name} stole their prized [petty_beast]"
+      - "an old score over an unpaid wager in {city.name}"
+      - "burning spite after {target.name} mocked them over {culture.drink}"
+
+  - id: core.goal.usurp_seat
+    title: Seize the Seat of Power
+    description: Overthrow the ruler and claim leadership of the city
+    priority: 12
+    drama_weight: 9.2
+    tags: [intrigue, coup, usurpation]
+    desired: [is_ruler]
+    target_role: ruler
+    actor_filter:
+      alive: true
+      min_age: 20
+      is_ruler: false
+      has_status_none: [imprisoned]
+    priority_modifiers:
+      - { if: "actor.status:deposed", mult: 3.5 }
+      - { if: "actor.has_vow:Seize Power", mult: 2.5 }
+      - { if: "actor.trait:Ambitious", mult: 2.4 }
+      - { if: "actor.trait:Proud", mult: 1.5 }
+      - { if: "actor.trait:Content", mult: 0.2 }
+      - { if: "actor.trait:Humble", mult: 0.25 }
+    motive_templates:
+      - "a ruthless bid to topple {target.name} and rule {city.name}"
+      - "reclaiming what they insist is their rightful seat in {city.name}"
+
+  - id: core.goal.cure_madness
+    title: Seek a Cure for Royal Madness
+    description: Gather rare remedies to break free of humiliating madness
+    priority: 26
+    drama_weight: 8.5
+    tags: [court, medicine, recovery]
+    desired: [cured_of_madness]
+    target_role: none
+    actor_filter:
+      alive: true
+      has_status_any: [lunatic_nudist]
+      has_status_none: [imprisoned]
+    motive_templates:
+      - "desperate to recover their wits and finally wear {culture.attire} again"
+
+  - id: core.goal.restore_honor
+    title: Reclaim a Tarnished Name
+    description: Rebuild shattered standing and clear old scandals
+    priority: 14
+    drama_weight: 7.9
+    tags: [court, reputation, redemption]
+    desired: [reputation_restored]
+    target_role: none
+    actor_filter:
+      alive: true
+      min_age: 18
+      has_status_none: [imprisoned]
+    priority_modifiers:
+      - { if: "actor.low_reputation:true", mult: 2.6 }
+      - { if: "actor.status:wanted", mult: 2.2 }
+      - { if: "actor.status:suspected_conspirator", mult: 2.4 }
+      - { if: "actor.trait:Proud", mult: 1.8 }
+    motive_templates:
+      - "determined to wash away the whispers dogging their name in {city.name}"
+
+  - id: core.goal.forge_masterwork
+    title: Commission a Legendary Masterwork
+    description: Amass coin and rare materials to leave an immortal heirloom
+    priority: 11
+    drama_weight: 8.2
+    tags: [craft, artifact, triumph]
+    desired: [owns_masterwork]
+    target_role: none
+    actor_filter:
+      alive: true
+      min_age: 18
+      has_status_none: [imprisoned]
+    assign:
+      relic_name: "[masterwork_name]"
+      relic_mat: "[material]"
+    priority_modifiers:
+      - { if: "actor.has_vow:Fey Masterwork", mult: 3.0 }
+      - { if: "actor.trait:Diligent", mult: 1.8 }
+      - { if: "actor.trait:Proud", mult: 1.6 }
+    motive_templates:
+      - "obsessed with crafting [relic_name] in fine [relic_mat]"
+
+  - id: core.goal.reclaim_heirloom
+    title: Reclaim a Stolen Heirloom
+    description: Recover a cherished treasure from a rival's clutches
+    priority: 15
+    drama_weight: 8.6
+    tags: [intrigue, artifact, heist]
+    desired: [heirloom_reclaimed]
+    target_role: thief
+    actor_filter:
+      alive: true
+      min_age: 18
+      has_status_none: [imprisoned]
+    priority_modifiers:
+      - { if: "actor.has_vow:Reclaim Heirloom", mult: 3.5 }
+      - { if: "actor.has_grudge:true", mult: 2.0 }
+      - { if: "actor.trait:Brave", mult: 1.4 }
+    motive_templates:
+      - "vowing to recover stolen family treasure held by {target.name}"

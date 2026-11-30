@@ -810,11 +810,12 @@ func apiMagicHandler(res http.ResponseWriter, req *http.Request) {
 func apiIntrigueHandler(res http.ResponseWriter, req *http.Request) {
 	worldMu.RLock()
 	payload := map[string]any{
-		"courts":  worldmap.Civ.GetCourtSummaries(25),
-		"schemes": append([]*civ2.Scheme(nil), worldmap.Civ.Schemes...),
-		"secrets": append([]*civ2.Secret(nil), worldmap.Civ.Secrets...),
-		"hooks":   append([]*civ2.Hook(nil), worldmap.Civ.Hooks...),
-		"rumors":  append([]*civ2.Rumor(nil), worldmap.Civ.Rumors...),
+		"courts":    worldmap.Civ.GetCourtSummaries(25),
+		"schemes":   append([]*civ2.Scheme(nil), worldmap.Civ.Schemes...),
+		"goap_arcs": append([]*civ2.GOAPArc(nil), worldmap.Civ.GOAPArcs...),
+		"secrets":   append([]*civ2.Secret(nil), worldmap.Civ.Secrets...),
+		"hooks":     append([]*civ2.Hook(nil), worldmap.Civ.Hooks...),
+		"rumors":    append([]*civ2.Rumor(nil), worldmap.Civ.Rumors...),
 	}
 	worldMu.RUnlock()
 	writeJSON(res, payload)

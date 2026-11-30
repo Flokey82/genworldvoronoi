@@ -48,6 +48,7 @@ type PersonRecord struct {
 	TutorName       string         `json:"tutor_name,omitempty"`
 	UpbringingNotes []string       `json:"upbringing_notes,omitempty"`
 	Statuses        []PersonStatus `json:"statuses,omitempty"`
+	Grudges         []Grudge       `json:"grudges,omitempty"`
 	Vows            []*Vow         `json:"vows,omitempty"`
 }
 
@@ -121,6 +122,7 @@ type Archive struct {
 	Hooks         []*Hook         `json:"hooks,omitempty"`
 	Rumors        []*Rumor        `json:"rumors,omitempty"`
 	Schemes       []*Scheme       `json:"schemes,omitempty"`
+	GOAPArcs      []*GOAPArc      `json:"goap_arcs,omitempty"`
 	Houses        []*DynasticHouse `json:"houses,omitempty"`
 	HouseFeuds    []*HouseFeud     `json:"house_feuds,omitempty"`
 	CreationMyths []*CreationMyth  `json:"creation_myths,omitempty"`
@@ -214,6 +216,9 @@ func snapshotPerson(p *Person, causeOfDeath string) *PersonRecord {
 	}
 	if len(p.Statuses) > 0 {
 		rec.Statuses = append([]PersonStatus(nil), p.Statuses...)
+	}
+	if len(p.Grudges) > 0 {
+		rec.Grudges = append([]Grudge(nil), p.Grudges...)
 	}
 	if len(p.Vows) > 0 {
 		rec.Vows = make([]*Vow, len(p.Vows))
@@ -386,6 +391,7 @@ func (a *Archive) SyncWorldState(m *Civ) {
 	a.Hooks = append([]*Hook(nil), m.Hooks...)
 	a.Rumors = append([]*Rumor(nil), m.Rumors...)
 	a.Schemes = append([]*Scheme(nil), m.Schemes...)
+	a.GOAPArcs = append([]*GOAPArc(nil), m.GOAPArcs...)
 	a.Houses = append([]*DynasticHouse(nil), m.Houses...)
 	a.HouseFeuds = append([]*HouseFeud(nil), m.HouseFeuds...)
 	a.CreationMyths = append([]*CreationMyth(nil), m.CreationMyths...)
@@ -577,6 +583,7 @@ type archiveDump struct {
 	Hooks         []*Hook         `json:"hooks,omitempty"`
 	Rumors        []*Rumor        `json:"rumors,omitempty"`
 	Schemes       []*Scheme       `json:"schemes,omitempty"`
+	GOAPArcs      []*GOAPArc      `json:"goap_arcs,omitempty"`
 	Houses        []*DynasticHouse `json:"houses,omitempty"`
 	HouseFeuds    []*HouseFeud     `json:"house_feuds,omitempty"`
 	CreationMyths []*CreationMyth  `json:"creation_myths,omitempty"`
@@ -604,6 +611,7 @@ func (a *Archive) SaveJSON(path string) error {
 		Hooks:         a.Hooks,
 		Rumors:        a.Rumors,
 		Schemes:       a.Schemes,
+		GOAPArcs:      a.GOAPArcs,
 		Houses:        a.Houses,
 		HouseFeuds:    a.HouseFeuds,
 		CreationMyths: a.CreationMyths,
@@ -661,6 +669,7 @@ func LoadJSON(path string) (*Archive, error) {
 	a.Hooks = dump.Hooks
 	a.Rumors = dump.Rumors
 	a.Schemes = dump.Schemes
+	a.GOAPArcs = dump.GOAPArcs
 	a.Houses = dump.Houses
 	a.HouseFeuds = dump.HouseFeuds
 	a.CreationMyths = dump.CreationMyths

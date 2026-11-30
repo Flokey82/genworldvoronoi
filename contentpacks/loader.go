@@ -237,6 +237,8 @@ func (m *Manager) Summaries() []PackSummary {
 			PhraseKeys:     len(p.Phrases),
 			GeneratorCount: len(p.Generators),
 			StoryletCount:  len(p.Storylets),
+			GoalCount:      len(p.Goals),
+			ActionCount:    len(p.Actions),
 			RuinCount:      len(p.Ruins),
 			PlagueCount:    len(p.Plagues),
 			BalladCount:    len(p.Ballads),
@@ -251,9 +253,13 @@ func (m *Manager) recompileLocked() {
 	b := &CompiledBundle{
 		Phrases:       NewPhraseBank(),
 		StoryletsByID: make(map[string]*StoryletDef),
+		GoalsByID:     make(map[string]*GoalDef),
+		ActionsByID:   make(map[string]*ActionDef),
 	}
 
 	storyletIndex := make(map[string]int)
+	goalIndex := make(map[string]int)
+	actionIndex := make(map[string]int)
 	for _, p := range m.packs {
 		if !m.enabled[p.Manifest.ID] {
 			continue
@@ -308,10 +314,38 @@ func (m *Manager) recompileLocked() {
 				b.Storylets = append(b.Storylets, cp)
 			}
 		}
+
+		// Merge GOAP goals (later packs with the same ID override earlier ones).
+		for _, g := range p.Goals {
+			cp := g
+			if idx, exists := goalIndex[cp.ID]; exists {
+				b.Goals[idx] = cp
+			} else {
+				goalIndex[cp.ID] = len(b.Goals)
+				b.Goals = append(b.Goals, cp)
+			}
+		}
+
+		// Merge GOAP action blocks (drop-in packs add new building blocks usable by ALL goals!).
+		for _, act := range p.Actions {
+			cp := act
+			if idx, exists := actionIndex[cp.ID]; exists {
+				b.Actions[idx] = cp
+			} else {
+				actionIndex[cp.ID] = len(b.Actions)
+				b.Actions = append(b.Actions, cp)
+			}
+		}
 	}
 
 	for i := range b.Storylets {
 		b.StoryletsByID[b.Storylets[i].ID] = &b.Storylets[i]
+	}
+	for i := range b.Goals {
+		b.GoalsByID[b.Goals[i].ID] = &b.Goals[i]
+	}
+	for i := range b.Actions {
+		b.ActionsByID[b.Actions[i].ID] = &b.Actions[i]
 	}
 
 	m.bundle = b
@@ -461,6 +495,56 @@ func loadPackFromFS(fsys fs.FS, sourcePath string, embedded bool) (*LoadedPack, 
 					ev.DramaWeight = 7.4
 				}
 				lp.Storylets = append(lp.Storylets, ev)
+			}
+		}
+	}
+
+	// Load goals/*.{yaml,yml,json} (GOAP character goals)
+	if files, err := listDataFiles(fsys, "goals"); err == nil {
+		for _, path := range files {
+			raw, err := fs.ReadFile(fsys, path)
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", path, err)
+			}
+			var gf GoalFile
+			if err := unmarshalDoc(path, raw, &gf); err != nil {
+				return nil, fmt.Errorf("parse %s: %w", path, err)
+			}
+			for _, g := range gf.Goals {
+				g.PackID = manifest.ID
+				g.SourceFile = path
+				if g.Priority <= 0 {
+					g.Priority = 10
+				}
+				if g.DramaWeight <= 0 {
+					g.DramaWeight = 8.0
+				}
+				lp.Goals = append(lp.Goals, g)
+			}
+		}
+	}
+
+	// Load actions/*.{yaml,yml,json} (GOAP reusable action building blocks)
+	if files, err := listDataFiles(fsys, "actions"); err == nil {
+		for _, path := range files {
+			raw, err := fs.ReadFile(fsys, path)
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", path, err)
+			}
+			var af ActionFile
+			if err := unmarshalDoc(path, raw, &af); err != nil {
+				return nil, fmt.Errorf("parse %s: %w", path, err)
+			}
+			for _, act := range af.Actions {
+				act.PackID = manifest.ID
+				act.SourceFile = path
+				if act.BaseCost <= 0 {
+					act.BaseCost = 5
+				}
+				if act.DramaWeight <= 0 {
+					act.DramaWeight = 7.6
+				}
+				lp.Actions = append(lp.Actions, act)
 			}
 		}
 	}

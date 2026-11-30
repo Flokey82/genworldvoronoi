@@ -140,6 +140,10 @@ func (m *Civ) tickPersonDeath(p *Person, nDays int) {
 }
 
 func (m *Civ) killPerson(p *Person, reason string) *Event {
+	return m.killPersonWithKiller(p, reason, nil)
+}
+
+func (m *Civ) killPersonWithKiller(p *Person, reason string, killer *Person) *Event {
 	p.Death.Day = int(m.History.GetDayOfYear())
 	p.Death.Year = int(m.History.GetYear())
 	p.Death.Region = p.Region
@@ -171,6 +175,8 @@ func (m *Civ) killPerson(p *Person, reason string) *Event {
 	}
 	ev := m.AddEvent("Death", deathStr, p.Ref())
 	m.Archive.RecordDeath(p, reason)
+	// Notify any colliding active GOAP schemes that depended on or targeted p!
+	m.onPersonIncapacitated(p, "killed", reason, killer, ev.EventID)
 	return ev
 }
 

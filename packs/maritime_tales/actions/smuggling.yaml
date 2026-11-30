@@ -1,0 +1,49 @@
+# Drop-In GOAP Action Block from Maritime Tales!
+# Automatically discovered by ALL core goals (assassination, coup, masterwork, honor)
+# whenever a scheming character lives in a coastal city!
+
+actions:
+  - id: maritime.action.smuggle_contraband
+    title: Run Moonlit Contraband at the Docks
+    requires: [in_coastal_city, "!status:imprisoned"]
+    provides: [has_gold]
+    base_cost: 4.0
+    drama_weight: 8.1
+    tags: [maritime, smuggling, crime]
+    assign:
+      cargo_color: "[color]"
+    cost_modifiers:
+      - { if: "actor.trait:Deceptive", mult: 0.55 }
+      - { if: "actor.trait:Brave", mult: 0.75 }
+      - { if: "actor.trait:Honest", mult: 3.5 }
+    outcomes:
+      - id: smuggler_windfall
+        result: success
+        weight: 60
+        event_type: economy
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: 105 }
+          - { op: record_secret, subject: actor, kind: Smuggling, summary: "{actor.name} ran untaxed [cargo_color] cargo through the fogbound docks of {city.name}" }
+        text:
+          - "Under #sea_omen#, {actor.name} guided a silent skiff of untaxed [cargo_color] silks into {city.name}'s sea-caves and pocketed a captain's share of silver."
+      - id: harbor_patrol_chase
+        result: messy
+        weight: 20
+        event_type: scandal
+        tone: epic
+        effects:
+          - { op: grant_gold, who: actor, delta: 80 }
+          - { op: add_status, who: actor, tag: wanted, label: "Wanted by Harbor Wardens", duration_years: 7 }
+        text:
+          - "Harbor wardens gave chase through the fog of {city.name}, yet {actor.name} still unloaded the [cargo_color] crates and vanished with the coin!"
+      - id: cargo_seized_by_wardens
+        result: failure
+        weight: 20
+        event_type: scandal
+        tone: tragic
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: add_stress, who: actor, delta: 16, reason: "watching harbor wardens seize a whole boatload of contraband" }
+        text:
+          - "Lanterns flared across the breakwater of {city.name} as harbor wardens seized the smuggler's skiff, leaving {actor.name} soaked and empty-handed!"
