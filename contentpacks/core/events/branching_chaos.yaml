@@ -1,0 +1,381 @@
+# Branching Outcomes, Weather/Catastrophe Triggers, Patient Intrigue & Persistent Statuses
+# Showcases per-outcome `when:` / `fallback:`, `wait_until` / `on_timeout`, tagged character
+# statuses (`add_status` / `remove_status`), usurpations, archenemies, and eccentric epithets!
+
+events:
+  - id: core.clumsy_assassin_plot
+    title: The Whispered Blade
+    weight: 11
+    cooldown_years: 14
+    drama_weight: 8.6
+    tags: [intrigue, assassination, branching]
+    assign:
+      weapon: "[weapon_name]"
+      rug_color: "[color]"
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 20
+          traits_any: [Ambitious, Deceptive, Cruel, Vengeful, Careless]
+      target:
+        kind: person
+        from: actor.rival
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: bumbling_fumble
+        weight: 75
+        event_type: scandal
+        tone: epic
+        tags: [intrigue, blunder, scandal]
+        when:
+          - { check: actor_has_trait, args: { trait: Careless } }
+        effects:
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: set_epithet, who: actor, epithet: "the Butter-Blade" }
+          - { op: add_stress, who: actor, delta: 24, reason: "botching an assassination in broad candlelight" }
+          - { op: plant_rumor, target: actor, is_true: true, text: "{actor.name} tripped over a [rug_color] rug and dropped [weapon:a] outside {target.name}'s door" }
+        text:
+          - "Attempting to creep upon {target.name} in {city.name}, the hopelessly clumsy {actor.name} tripped over a [rug_color] tapestry, sent [weapon:a] clattering down the stairs, and woke half the garrison!"
+          - "{actor.name}'s grand murder plot against {target.name} ended in farce when {actor.name} knocked over a lantern in {city.name}, singed their own cloak, and fled cursing across the courtyard."
+
+      - id: exposed_by_spymaster
+        weight: 45
+        event_type: scandal
+        tone: tragic
+        tags: [intrigue, foiled, scandal]
+        when:
+          - { check: city_has_role, args: { role: Spymaster } }
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: plant_rumor, target: actor, is_true: true, text: "{actor.name} hired cutthroats in {city.name} against {target.name}" }
+          - { op: add_stress, who: actor, delta: 20, reason: "being outfoxed by the city spymaster" }
+        text:
+          - "Before {actor.name} could pass silver for [weapon:a] in {city.name}, the court spymaster unmasked the plot and handed the intercepted cipher straight to {target.name}!"
+
+      - id: patient_shadow_wait
+        weight: 60
+        event_type: intrigue
+        tone: tragic
+        tags: [intrigue, conspiracy, secret]
+        modifiers:
+          - { if: "actor.trait:Patient", mult: 2.2 }
+          - { if: "actor.education:Intrigue", mult: 1.8 }
+        effects:
+          - { op: record_secret, subject: actor, kind: AssassinationPlot, summary: "{actor.name} hid [weapon:a] in {city.name}, biding their time for a storm to strike {target.name}" }
+          - { op: add_stress, who: actor, delta: 10, reason: "waiting for the perfect night to strike" }
+          - op: schedule_followup
+            event: core.storm_night_strike
+            delay_min: 1
+            delay_max: 2
+            max_wait_years: 6
+            on_timeout: core.plot_abandoned
+            wait_until:
+              - { check: weather_is, args: { kind: bad } }
+        text:
+          - "With chilling patience, {actor.name} oiled [weapon:a] in a shuttered loft of {city.name} — vowing not to move against {target.name} until foul skies drown out every footstep."
+
+  - id: core.storm_night_strike
+    title: The Night of Howling Skies
+    followup_only: true
+    drama_weight: 9.2
+    tags: [intrigue, assassination, storm]
+    outcomes:
+      - id: storm_coup_usurpation
+        weight: 45
+        event_type: murder
+        tone: epic
+        tags: [intrigue, usurpation, death]
+        when:
+          - { check: target_is_ruler }
+        modifiers:
+          - { if: "actor.trait:Ambitious", mult: 2.2 }
+        effects:
+          - { op: kill_person, who: target, cause: "slain during a stormy palace coup by {actor.name}" }
+          - { op: usurp_throne, who: actor }
+          - { op: set_epithet, who: actor, epithet: "the Storm-Usurper" }
+          - { op: add_karma, who: actor, delta: -0.35 }
+        text:
+          - "At last the heavens broke over {city.name}! Under blinding rain, {actor.name} struck down {target.name} with [weapon:a] and walked straight into the council hall to claim rule of {city.name}!"
+
+      - id: shadow_success
+        weight: 50
+        event_type: murder
+        tone: tragic
+        tags: [intrigue, death, storm]
+        modifiers:
+          - { if: "actor.education:Intrigue", mult: 1.8 }
+        effects:
+          - { op: kill_person, who: target, cause: "ambushed in a tempest by {actor.name}" }
+          - { op: add_karma, who: actor, delta: -0.28 }
+        text:
+          - "The storm {actor.name} waited years for finally arrived over {city.name}: thunder swallowed {target.name}'s final cry as [weapon:a] found its mark in the dark."
+
+      - id: lightning_betrayal
+        weight: 35
+        event_type: scandal
+        tone: epic
+        tags: [intrigue, foiled, storm]
+        modifiers:
+          - { if: "actor.trait:Careless", mult: 2.4 }
+          - { if: "target.trait:Paranoid", mult: 2.0 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: add_stress, who: actor, delta: 28, reason: "being caught red-handed in a flash of lightning" }
+        text:
+          - "A sudden fork of lightning lit up the balcony in {city.name}, revealing {actor.name} clutching [weapon:a] — {target.name} sounded the alarm and swore undying vengeance!"
+
+  - id: core.plot_abandoned
+    title: Rusted Patience
+    followup_only: true
+    drama_weight: 6.4
+    tags: [intrigue, quiet]
+    outcomes:
+      - id: nerves_gave_out
+        weight: 100
+        event_type: intrigue
+        tone: tragic
+        tags: [intrigue]
+        effects:
+          - { op: add_stress, who: actor, delta: 14, reason: "abandoning a years-long conspiracy" }
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "Season after season passed without the cover {actor.name} needed in {city.name}; at last {actor.name} hurled [weapon:a] into a deep well and abandoned the plot against {target.name}."
+
+  - id: core.royal_madness_barebutt
+    title: The Unclothed Decree
+    weight: 14
+    cooldown_years: 22
+    drama_weight: 9.0
+    tags: [court, madness, scandal, humor]
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          is_ruler: true
+          min_stress: 55
+          has_status_none: [lunatic_nudist]
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: physician_calms_ruler
+        weight: 35
+        event_type: court
+        tone: heartwarming
+        tags: [court, medicine]
+        when:
+          - { check: city_has_role, args: { role: Physician } }
+        effects:
+          - { op: add_stress, who: actor, delta: -35, reason: "soothing court medicine" }
+          - { op: boost_reputation, who: actor, amount: light }
+        text:
+          - "When crushing burdens drove {actor.name} to hurl away their royal robes in {city.name}, the court physician quickly intervened with warm infusions of {bio.local_medicinal}, averting a monumental scandal."
+
+      - id: naked_decree
+        weight: 65
+        event_type: scandal
+        tone: epic
+        tags: [court, madness, scandal]
+        modifiers:
+          - { if: "actor.trait:Arbitrary", mult: 2.0 }
+          - { if: "actor.trait:Proud", mult: 1.6 }
+        effects:
+          - { op: add_status, who: actor, tag: lunatic_nudist, label: "Refuses to Wear Clothes" }
+          - { op: set_epithet, who: actor, epithet: "the Barebutt", force: true }
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: plant_rumor, target: actor, is_true: true, text: "{actor.name} outlawed breeches inside the council hall of {city.name}" }
+        text:
+          - "Snapping under the weight of rule in {city.name}, {actor.name} flung away every stitch of {culture.attire}, declared linen a foreign conspiracy, and henceforth held court stark naked — earning the immortal title 'the Barebutt'!"
+          - "Amidst bewildered gasps in {city.name}, {actor.name} shed their garments before the entire assembly and proclaimed that only the unclad speak true counsel; within a week every ballad called them 'the Barebutt'."
+
+  - id: core.barebutt_court_reaction
+    title: Whispers of the Unclothed Court
+    weight: 22
+    cooldown_years: 8
+    drama_weight: 8.4
+    tags: [court, madness, intrigue]
+    assign:
+      silk_color: "[color]"
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          has_status_any: [lunatic_nudist]
+      target:
+        kind: person
+        from: actor.rival
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: physician_cure
+        weight: 45
+        event_type: court
+        tone: heartwarming
+        tags: [court, medicine, recovery]
+        when:
+          - { check: city_has_role, args: { role: Physician } }
+        effects:
+          - { op: remove_status, who: actor, tag: lunatic_nudist }
+          - { op: add_stress, who: actor, delta: -40, reason: "recovering clarity of mind" }
+          - { op: boost_reputation, who: actor, amount: moderate }
+        text:
+          - "After months of gentle tinctures brewed from {bio.local_medicinal}, the physician of {city.name} restored {actor.name}'s wits — and with immense relief from the council, {actor.name} once again donned {culture.attire}."
+
+      - id: palace_coup_over_trousers
+        weight: 35
+        event_type: usurpation
+        tone: epic
+        tags: [court, usurpation, intrigue]
+        when:
+          - { check: actor_is_ruler }
+        modifiers:
+          - { if: "target.trait:Ambitious", mult: 2.5 }
+        effects:
+          - { op: usurp_throne, who: target }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: damage_reputation, who: actor, amount: severe }
+          - { op: boost_reputation, who: target, amount: moderate }
+        text:
+          - "Declaring that {city.name} could endure no more statecraft in the buff, {target.name} marched into the hall with loyal guards, deposed {actor.name}, and claimed the seat!"
+
+      - id: invisible_silk_sycophants
+        weight: 40
+        fallback: true
+        event_type: rumor
+        tone: heartwarming
+        tags: [court, humor, rumor]
+        effects:
+          - { op: plant_rumor, target: actor, is_true: true, text: "Flatterers in {city.name} solemnly praise {actor.name}'s 'invisible [silk_color] silk'" }
+          - { op: add_stress, who: actor, delta: -10, reason: "adoring courtiers praising invisible finery" }
+        text:
+          - "Determined not to offend {actor.name}, the flatterers of {city.name} solemnly complimented the ruler's 'exquisite invisible [silk_color] silk', sending visiting envoys into fits of stifled laughter."
+
+  - id: core.catastrophe_opportunity
+    title: Out of the Shattered Earth
+    weight: 28
+    cooldown_years: 8
+    drama_weight: 9.1
+    tags: [disaster, catastrophe, branching]
+    when:
+      - { check: recent_disaster, args: { kind: any, within_years: 2 } }
+    assign:
+      relic: "[masterwork_name]"
+      mat: "[material]"
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: hero_in_the_rubble
+        weight: 55
+        event_type: heroism
+        tone: triumphant
+        tags: [disaster, heroism, heartwarming]
+        when:
+          - { check: actor_has_trait, args: { trait: Kind } }
+        modifiers:
+          - { if: "actor.trait:Brave", mult: 2.0 }
+        effects:
+          - { op: boost_reputation, who: actor, amount: severe }
+          - { op: add_karma, who: actor, delta: 0.25 }
+          - { op: add_status, who: actor, tag: folk_hero, label: "Savior in the Rubble", duration_years: 25 }
+          - { op: set_epithet, who: actor, epithet: "the Unshaken" }
+        text:
+          - "While dust still hung over the recent catastrophe in {city.name}, {actor.name} dug bare-handed through fallen timber to pull trapped families to safety — hailed across the realm as 'the Unshaken'!"
+
+      - id: chaos_usurper
+        weight: 50
+        event_type: usurpation
+        tone: tragic
+        tags: [disaster, usurpation, intrigue]
+        when:
+          - { check: actor_has_trait, args: { trait: Ambitious } }
+          - { check: actor_is_ruler, not: true }
+        modifiers:
+          - { if: "actor.trait:Cruel", mult: 1.8 }
+        effects:
+          - { op: usurp_throne, who: actor }
+          - { op: gain_archenemy, who: actor }
+          - { op: damage_reputation, who: actor, amount: light }
+        text:
+          - "Seizing the panic after the disaster struck {city.name}, {actor.name} rallied armed retainers around the cracked citadel and declared themselves the new master of the city!"
+
+      - id: salvaged_relic
+        weight: 45
+        fallback: true
+        event_type: discovery
+        tone: triumphant
+        tags: [disaster, artifact, discovery]
+        effects:
+          - { op: spawn_artifact, owner: actor, name: "[relic]", material: "[mat]", engraving: "Unearthed amidst the catastrophe of {city.name} in year {year}" }
+          - { op: boost_reputation, who: actor, amount: light }
+        text:
+          - "From a freshly split fissure left by the disaster near {city.name}, {actor.name} pulled forth an ancient [mat] treasure soon named [relic]!"
+
+  - id: core.fair_weather_joust
+    title: The Sunlit Lists
+    weight: 12
+    cooldown_years: 15
+    drama_weight: 7.8
+    tags: [tournament, court, weather]
+    when:
+      - { check: weather_is, args: { kind: good } }
+    assign:
+      lance_mat: "[material]"
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 18
+      target:
+        kind: person
+        from: actor.rival
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: triumphant_champion
+        weight: 55
+        event_type: festival
+        tone: triumphant
+        tags: [tournament, triumph]
+        modifiers:
+          - { if: "actor.trait:Brave", mult: 2.0 }
+          - { if: "actor.education:Martial", mult: 1.8 }
+        effects:
+          - { op: boost_reputation, who: actor, amount: moderate }
+          - { op: add_stress, who: actor, delta: -18, reason: "roaring cheers in the sunlit lists" }
+          - { op: set_epithet, who: actor, epithet: "the Sun-Lance" }
+        text:
+          - "Beneath bright fair skies over {city.name}, {actor.name} leveled a [lance_mat]-tipped lance and unhorsed {target.name} cleanly before cheering banners!"
+
+      - id: humiliating_spill
+        weight: 45
+        event_type: scandal
+        tone: epic
+        tags: [tournament, blunder]
+        modifiers:
+          - { if: "actor.trait:Careless", mult: 2.5 }
+          - { if: "actor.trait:Cowardly", mult: 2.0 }
+        effects:
+          - { op: damage_reputation, who: actor, amount: moderate }
+          - { op: gain_archenemy, who: actor, target: target }
+          - { op: add_stress, who: actor, delta: 22, reason: "face-planting in front of the entire court" }
+        text:
+          - "On a dazzling clear afternoon in {city.name}, {actor.name}'s saddle girth snapped at full gallop, pitching them headfirst into a water trough while {target.name} laughed from the stands!"

@@ -28,6 +28,14 @@ const (
 	CurrencyPlatinum = 10.0
 )
 
+// DisasterRecord tracks recent natural and weather catastrophes so emergent
+// storylets and patient conspiracies can react to earthquakes, storms, and floods.
+type DisasterRecord struct {
+	Kind     string `json:"kind"`
+	RegionID int    `json:"region_id"`
+	Year     int64  `json:"year"`
+}
+
 type Civ struct {
 	*geo.Geo
 	Bio            *bio.Bio // Optional biological layer (procedural flora, fauna & fungi)
@@ -71,9 +79,10 @@ type Civ struct {
 	Prophecies     []*Prophecy
 	Ruins          []*Ruin
 	Expeditions    []*Expedition
-	Plagues        []*Plague
-	Festivals      []*Festival
-	lastCultExpYr  int64
+	Plagues         []*Plague
+	Festivals       []*Festival
+	RecentDisasters []DisasterRecord
+	lastCultExpYr   int64
 	lastCultCount  int
 	Relationships  map[ObjectReference]map[ObjectReference]int
 	disasterFunc   func(int) geo.GeoDisasterChance

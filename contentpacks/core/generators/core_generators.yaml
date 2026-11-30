@@ -1,0 +1,52 @@
+# Declarative Nested genstory-style Sub-Generators
+# Invoke any generator anywhere as [var/shop_name], [var/tavern_name:quote],
+# [var/forbidden_tome], or pre-assign fixed tokens (e.g. owner, mat, hue) before calling!
+
+generators:
+  shop_name:
+    title: true
+    templates:
+      - "The [hue/color] [sign/shop_sign]"
+      - "The [adj/adjective] [beast/animal]"
+      - "[mat/material] & [goods/shop_goods]"
+      - "The [mat/material] [sign/shop_sign]"
+      - { text: "[owner]'s [kind/shop_kind]", weight: 1.4 }
+    mandatory: [owner]
+    pools:
+      shop_sign: [Lantern, Anvil, Chalice, Compass, Spindle, Crown, Quill, Anchor, Bell, Hourglass, Mortar]
+      shop_goods: [Silks, Spices, Ink, Blades, Herbs, Glass, Amber, Relics, Parchment]
+      shop_kind: [Apothecary, Emporium, Foundry, Bookshop, Curiosities, Scriptorium, Jewelers]
+
+  tavern_name:
+    title: true
+    alliteration: true
+    templates:
+      - "The [adj/adjective] [beast/animal]"
+      - "The [hue/color] [vessel/tavern_sign]"
+      - "The [mat/material] [beast/animal]"
+    pools:
+      tavern_sign: [Flagon, Barrel, Hearth, Lantern, Stag, Anchor, Crown, Boar, Fox, Falcon]
+
+  masterwork_name:
+    title: true
+    templates:
+      - "[qual/weapon_quality] [mat/material] [kind/weapon_type]"
+      - "[hue/color] [mat/material] [relic/relic_form]"
+      - "[weapon_name] ([mat/material] [kind/weapon_type])"
+    pools:
+      relic_form: [Signet, Astrolabe, Chalice, Diadem, Scepter, Locket, Lantern, Compass]
+
+  forbidden_tome:
+    templates:
+      - "[title/book_title:quote], bound in [hue/color] [mat/material]"
+      - "[title/book_title:quote], inked with [hue/color] pigment on pressed bark"
+      - "[title/book_title:quote], clasped in [qual/weapon_quality] [mat/material]"
+
+  guild_order:
+    title: true
+    templates:
+      - "The [hue/color] [emblem/guild_emblem] Guild"
+      - "Order of the [mat/material] [emblem/guild_emblem]"
+      - "The [adj/adjective] [emblem/guild_emblem:nounplural]"
+    pools:
+      guild_emblem: [Quill, Compass, Anvil, Key, Lantern, Scale, Loom, Astrolabe]

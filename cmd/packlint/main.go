@@ -30,9 +30,9 @@ func main() {
 		if magic == "" {
 			magic = "None"
 		}
-		fmt.Printf("  [%s] %s v%s (order=%d, magic>=%s, phrases=%d, storylets=%d, ruins=%d, plagues=%d, ballads=%d) — %s\n",
+		fmt.Printf("  [%s] %s v%s (order=%d, magic>=%s, phrases=%d, generators=%d, storylets=%d, ruins=%d, plagues=%d, ballads=%d) — %s\n",
 			s.ID, s.Name, s.Version, s.LoadOrder, magic,
-			s.PhraseKeys, s.StoryletCount, s.RuinCount, s.PlagueCount, s.BalladCount, src)
+			s.PhraseKeys, s.GeneratorCount, s.StoryletCount, s.RuinCount, s.PlagueCount, s.BalladCount, src)
 	}
 
 	issues := mgr.LintIssues()

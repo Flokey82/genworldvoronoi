@@ -164,10 +164,13 @@ type RoleFilter struct {
 	Alive        *bool    `yaml:"alive,omitempty" json:"alive,omitempty"`
 	MinAge       int      `yaml:"min_age,omitempty" json:"min_age,omitempty"`
 	MaxAge       int      `yaml:"max_age,omitempty" json:"max_age,omitempty"`
-	TraitsAny    []string `yaml:"traits_any,omitempty" json:"traits_any,omitempty"`
-	TraitsNone   []string `yaml:"traits_none,omitempty" json:"traits_none,omitempty"`
-	EducationAny []string `yaml:"education_any,omitempty" json:"education_any,omitempty"`
-	CourtRoleAny []string `yaml:"court_role_any,omitempty" json:"court_role_any,omitempty"`
+	TraitsAny     []string `yaml:"traits_any,omitempty" json:"traits_any,omitempty"`
+	TraitsNone    []string `yaml:"traits_none,omitempty" json:"traits_none,omitempty"`
+	HasStatusAny  []string `yaml:"has_status_any,omitempty" json:"has_status_any,omitempty"`
+	HasStatusNone []string `yaml:"has_status_none,omitempty" json:"has_status_none,omitempty"`
+	EducationAny  []string `yaml:"education_any,omitempty" json:"education_any,omitempty"`
+	CourtRoleAny  []string `yaml:"court_role_any,omitempty" json:"court_role_any,omitempty"`
+	IsRuler       *bool    `yaml:"is_ruler,omitempty" json:"is_ruler,omitempty"`
 	MinStress    float64  `yaml:"min_stress,omitempty" json:"min_stress,omitempty"`
 	MinPop       int      `yaml:"min_pop,omitempty" json:"min_pop,omitempty"`
 	Coastal      bool     `yaml:"coastal,omitempty" json:"coastal,omitempty"`
@@ -231,16 +234,74 @@ func (e *EffectDef) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// OutcomeDef represents one branch of a declarative Storylet.
+// OutcomeDef represents one conditional branch of a declarative Storylet.
+// Authors can gate specific branches with `when:` (e.g. only if weather is a storm,
+// actor is careless, or actor has a tagged status) and mark a `fallback: true` branch!
 type OutcomeDef struct {
 	ID        string         `yaml:"id" json:"id"`
 	Weight    float64        `yaml:"weight" json:"weight"`
+	Fallback  bool           `yaml:"fallback,omitempty" json:"fallback,omitempty"` // Used only if no conditional/normal outcome is eligible
 	EventType string         `yaml:"event_type,omitempty" json:"event_type,omitempty"`
 	Tone      string         `yaml:"tone,omitempty" json:"tone,omitempty"`
 	Tags      []string       `yaml:"tags,omitempty" json:"tags,omitempty"`
+	When      []ConditionDef `yaml:"when,omitempty" json:"when,omitempty"`
 	Modifiers []WeightModDef `yaml:"modifiers,omitempty" json:"modifiers,omitempty"`
 	Effects   []EffectDef    `yaml:"effects,omitempty" json:"effects,omitempty"`
 	Text      []string       `yaml:"text" json:"text"`
+}
+
+// GeneratorDef defines a declarative nested genstory-style text generator
+// (e.g., shop names, book titles, relic descriptions, tavern signs) that can be
+// invoked as [var/generator_name:mod] from any phrase or storylet.
+type GeneratorDef struct {
+	Title        bool                `yaml:"title,omitempty" json:"title,omitempty"`
+	Alliteration bool                `yaml:"alliteration,omitempty" json:"alliteration,omitempty"`
+	Replace      bool                `yaml:"replace,omitempty" json:"replace,omitempty"`
+	Mandatory    []string            `yaml:"mandatory,omitempty" json:"mandatory,omitempty"`
+	Templates    []PhraseEntry       `yaml:"templates" json:"templates"`
+	Pools        map[string][]string `yaml:"pools,omitempty" json:"pools,omitempty"`
+}
+
+// GeneratorFile allows authoring either `{ generators: { name: ... } }` or top-level map.
+type GeneratorFile struct {
+	Generators map[string]GeneratorDef `yaml:"generators" json:"generators"`
+}
+
+func (gf *GeneratorFile) UnmarshalYAML(value *yaml.Node) error {
+	var raw map[string]yaml.Node
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	if genNode, ok := raw["generators"]; ok && len(raw) == 1 {
+		var m map[string]GeneratorDef
+		if err := genNode.Decode(&m); err != nil {
+			return err
+		}
+		gf.Generators = m
+		return nil
+	}
+	var m map[string]GeneratorDef
+	if err := value.Decode(&m); err != nil {
+		return err
+	}
+	gf.Generators = m
+	return nil
+}
+
+func (gf *GeneratorFile) UnmarshalJSON(data []byte) error {
+	var wrapped struct {
+		Generators map[string]GeneratorDef `json:"generators"`
+	}
+	if err := json.Unmarshal(data, &wrapped); err == nil && len(wrapped.Generators) > 0 {
+		gf.Generators = wrapped.Generators
+		return nil
+	}
+	var m map[string]GeneratorDef
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	gf.Generators = m
+	return nil
 }
 
 // StoryletDef defines a self-contained declarative world event with triggers,
@@ -257,6 +318,7 @@ type StoryletDef struct {
 	FollowupOnly   bool               `yaml:"followup_only,omitempty" json:"followup_only,omitempty"`
 	DramaWeight    float64            `yaml:"drama_weight,omitempty" json:"drama_weight,omitempty"`
 	Tags           []string           `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Assign         map[string]string  `yaml:"assign,omitempty" json:"assign,omitempty"` // Fixed or generated [tokens] stored across outcomes & follow-ups!
 	When           []ConditionDef     `yaml:"when,omitempty" json:"when,omitempty"`
 	Roles          map[string]RoleDef `yaml:"roles,omitempty" json:"roles,omitempty"`
 	Outcomes       []OutcomeDef       `yaml:"outcomes" json:"outcomes"`
@@ -314,47 +376,50 @@ func (li LintIssue) String() string {
 
 // LoadedPack holds the parsed raw content of one discovered pack prior to merging.
 type LoadedPack struct {
-	Manifest    PackManifest
-	Phrases     map[string]PhrasePoolDef
-	PhraseFiles map[string]string // phrase key -> source file
-	Ruins       []RuinDef
-	RuinsReplace bool
-	Plagues     []PlagueDef
+	Manifest       PackManifest
+	Phrases        map[string]PhrasePoolDef
+	PhraseFiles    map[string]string // phrase key -> source file
+	Generators     map[string]GeneratorDef
+	GeneratorFiles map[string]string // generator name -> source file
+	Ruins          []RuinDef
+	RuinsReplace   bool
+	Plagues        []PlagueDef
 	PlaguesReplace bool
-	Ballads     []BalladDef
+	Ballads        []BalladDef
 	BalladsReplace bool
-	Storylets   []StoryletDef
+	Storylets      []StoryletDef
 }
 
 // CompiledBundle is the merged, ready-to-query runtime snapshot of all enabled packs.
 type CompiledBundle struct {
-	Phrases         *PhraseBank
-	Ruins           []RuinDef
-	Plagues         []PlagueDef
-	Ballads         []BalladDef
-	Storylets       []StoryletDef
-	StoryletsByID   map[string]*StoryletDef
-	EnabledPackIDs  []string
+	Phrases        *PhraseBank
+	Ruins          []RuinDef
+	Plagues        []PlagueDef
+	Ballads        []BalladDef
+	Storylets      []StoryletDef
+	StoryletsByID  map[string]*StoryletDef
+	EnabledPackIDs []string
 }
 
 // PackSummary is the JSON-friendly summary exposed via /api/packs and CLI tools.
 type PackSummary struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Version       string   `json:"version"`
-	Author        string   `json:"author,omitempty"`
-	Description   string   `json:"description,omitempty"`
-	LoadOrder     int      `json:"load_order"`
-	MinMagic      string   `json:"magic_min,omitempty"`
-	Themes        []string `json:"themes,omitempty"`
-	Embedded      bool     `json:"embedded"`
-	SourcePath    string   `json:"source_path"`
-	Enabled       bool     `json:"enabled"`
-	PhraseKeys    int      `json:"phrase_keys"`
-	StoryletCount int      `json:"storylet_count"`
-	RuinCount     int      `json:"ruin_count"`
-	PlagueCount   int      `json:"plague_count"`
-	BalladCount   int      `json:"ballad_count"`
-	ErrorCount    int      `json:"error_count"`
-	WarningCount  int      `json:"warning_count"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Author         string   `json:"author,omitempty"`
+	Description    string   `json:"description,omitempty"`
+	LoadOrder      int      `json:"load_order"`
+	MinMagic       string   `json:"magic_min,omitempty"`
+	Themes         []string `json:"themes,omitempty"`
+	Embedded       bool     `json:"embedded"`
+	SourcePath     string   `json:"source_path"`
+	Enabled        bool     `json:"enabled"`
+	PhraseKeys     int      `json:"phrase_keys"`
+	GeneratorCount int      `json:"generator_count"`
+	StoryletCount  int      `json:"storylet_count"`
+	RuinCount      int      `json:"ruin_count"`
+	PlagueCount    int      `json:"plague_count"`
+	BalladCount    int      `json:"ballad_count"`
+	ErrorCount     int      `json:"error_count"`
+	WarningCount   int      `json:"warning_count"`
 }

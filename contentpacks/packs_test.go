@@ -152,3 +152,72 @@ bad_ref:
 		t.Fatalf("validator missed expected issues (sym=%v, op=%v, followup=%v); got: %+v", sawSym, sawOp, sawFollow, mgr.LintIssues())
 	}
 }
+
+func TestGenstoryBracketTokensAssignedReuseAndNestedGenerators(t *testing.T) {
+	mgr, err := Load([]string{"../packs"}, nil)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	pb := mgr.Bundle().Phrases
+	rng := rand.New(rand.NewSource(42))
+
+	// 1. Variable assignment & reuse ([pet/animal:a] -> [pet:nounplural]), fixed override ([hero]), and go_gens pools ([mat/material], [hue/color]).
+	assigned := map[string]string{
+		"hero":   "Lyra",
+		"[hero]": "Lyra",
+		"owner":  "Lyra",
+	}
+	out := pb.ExpandWithState(
+		"[hero:quote] opened [shop/shop_name:quote] selling [mat/material] curios and [pet/animal:a] figurine dyed [hue/color]. Everyone admired the [hue] [pet:nounplural] at [shop]!",
+		map[string]string{"place": "Oakhaven"},
+		map[string]string{"climate": "Temperate"},
+		assigned,
+		rng,
+	)
+	if strings.Contains(out, "[") || strings.Contains(out, "]") {
+		t.Fatalf("expected all genstory tokens to expand cleanly, got %q", out)
+	}
+	if !strings.HasPrefix(out, "'Lyra' opened '") {
+		t.Fatalf("expected fixed [hero:quote] override to render `'Lyra'`, got %q", out)
+	}
+	if assigned["shop"] == "" || assigned["pet"] == "" || assigned["mat"] == "" || assigned["hue"] == "" {
+		t.Fatalf("expected assigned variables to be stored for reuse, got %+v", assigned)
+	}
+	// Ensure [shop] was reused verbatim in the second sentence!
+	if strings.Count(out, assigned["shop"]) < 2 {
+		t.Fatalf("expected stored [shop]=%q to appear twice in %q", assigned["shop"], out)
+	}
+
+	// 2. Test nested forbidden_tome (which nests built-in genbooks book_title + color + material) & alliterative tavern_name!
+	tome, ok := pb.RenderGenerator("forbidden_tome", map[string]string{"place": "Oakhaven"}, nil, nil, rng)
+	if !ok || tome == "" || strings.Contains(tome, "[") {
+		t.Fatalf("expected clean forbidden_tome generation, got %q (ok=%v)", tome, ok)
+	}
+	tavern, ok := pb.RenderGenerator("tavern_name", nil, nil, nil, rng)
+	if !ok || tavern == "" || strings.Contains(tavern, "[") {
+		t.Fatalf("expected clean alliterative tavern_name generation, got %q (ok=%v)", tavern, ok)
+	}
+
+	// 3. Validator catches unknown :modifier and unresolved /pool in [var/pool:mod].
+	badPack := &LoadedPack{
+		Manifest: PackManifest{ID: "bad_genstory"},
+		Phrases: map[string]PhrasePoolDef{
+			"bad": {Entries: []PhraseEntry{{Text: "[x/no_such_pool:no_such_mod]"}}},
+		},
+		PhraseFiles: map[string]string{"bad": "phrases/bad.yaml"},
+	}
+	issues := Validate([]*LoadedPack{badPack}, mgr.Bundle(), nil, nil)
+	var sawPool, sawMod bool
+	for _, li := range issues {
+		if strings.Contains(li.Message, "no_such_pool") {
+			sawPool = true
+		}
+		if strings.Contains(li.Message, "no_such_mod") {
+			sawMod = true
+		}
+	}
+	if !sawPool || !sawMod {
+		t.Fatalf("expected validator to flag both unresolved pool (%v) and unknown modifier (%v); got %+v", sawPool, sawMod, issues)
+	}
+	t.Logf("Sample genstory output: %s | Tome: %s | Tavern: %s", out, tome, tavern)
+}

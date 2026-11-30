@@ -77,6 +77,16 @@ func (m *Civ) applyDisasterImpact(e peopleThing, dis geo.Disaster, severityScale
 	}
 	regionID := e.GetRegionID()
 
+	// Record disaster for reactive catastrophe-triggered storylets & patient conspiracies.
+	m.RecentDisasters = append(m.RecentDisasters, DisasterRecord{
+		Kind:     dis.Name,
+		RegionID: regionID,
+		Year:     m.Geo.Calendar.GetYear(),
+	})
+	if len(m.RecentDisasters) > 48 {
+		m.RecentDisasters = m.RecentDisasters[len(m.RecentDisasters)-48:]
+	}
+
 	// Apply mitigation based on infrastructure.
 	popLoss := dis.PopulationLoss * severityScale * (0.8 + m.Rand.Float64()*0.4)
 	infra := e.GetInfrastructure()

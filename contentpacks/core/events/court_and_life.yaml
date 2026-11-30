@@ -180,3 +180,64 @@ events:
           - { op: add_popularity, who: actor, delta: 0.2 }
         text:
           - "Masons repairing old cellars beneath {city.name} uncovered a sealed bronze chest; {actor.name} lifted out The Vault-Seal of {city.name}, forged of #relic_material#."
+
+  - id: core.curiosity_shop_opening
+    title: The Grand Opening of a Curiosity Shop
+    weight: 12
+    cooldown_years: 18
+    drama_weight: 8.0
+    tags: [culture, trade, artifact]
+    assign:
+      shop: "[shop_name]"
+      mat: "[material]"
+      hue: "[color]"
+      tome: "[forbidden_tome]"
+    roles:
+      actor:
+        kind: person
+        filter:
+          alive: true
+          min_age: 20
+      city:
+        kind: city
+        from: actor.city
+    outcomes:
+      - id: bustling_patronage
+        weight: 100
+        event_type: trade
+        tone: heartwarming
+        tags: [trade, culture, heartwarming]
+        effects:
+          - { op: grant_gold, who: actor, delta: 65 }
+          - { op: add_popularity, who: actor, delta: 0.16 }
+          - { op: schedule_followup, event: core.curiosity_shop_secret, delay_min: 2, delay_max: 4 }
+        text:
+          - "In {city.name}, {actor.name} backed a dazzling new storefront called [shop:quote], displaying [mat] curios beside [tome] wrapped in [hue] cloth."
+          - "Crowds lined the market square of {city.name} when {actor.name} unveiled [shop:quote] — famed overnight for its [hue]-trimmed [mat] wares and a rare copy of [tome]."
+
+  - id: core.curiosity_shop_secret
+    title: The Secret of the Back Room
+    followup_only: true
+    drama_weight: 8.6
+    tags: [culture, artifact, mystery]
+    outcomes:
+      - id: hidden_masterwork
+        weight: 60
+        event_type: artifact
+        tone: triumphant
+        tags: [artifact, triumph, culture]
+        effects:
+          - { op: spawn_artifact, owner: actor, name: "[relic/masterwork_name]", material: "[hue] [mat]", engraving: "Unearthed in the back room of [shop:quote] in {city.name} beside [tome]" }
+          - { op: add_popularity, who: actor, delta: 0.22 }
+        text:
+          - "Years after opening [shop:quote] in {city.name}, {actor.name} unlocked a false drawer behind [tome] and discovered [relic/masterwork_name:a] gleaming in [hue] [mat]!"
+      - id: midnight_burglary
+        weight: 40
+        event_type: scandal
+        tone: tragic
+        tags: [intrigue, tragic, rumor]
+        effects:
+          - { op: add_stress, who: actor, delta: 18, reason: "losing prized wares from [shop:quote]" }
+          - { op: plant_rumor, target: actor, is_true: true, text: "Thieves broke into [shop:quote] in {city.name} and stole [tome] along with chests of [mat]" }
+        text:
+          - "Masked burglars struck [shop:quote] in {city.name} during #weather_omen#, vanishing with [tome] and leaving only shattered [mat] shards across the [hue] rug!"

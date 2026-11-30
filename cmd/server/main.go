@@ -993,7 +993,10 @@ func apiPacksHandler(res http.ResponseWriter, req *http.Request) {
 		summaries = worldmap.Civ.Packs.Summaries()
 		issues = worldmap.Civ.Packs.LintIssues()
 		if b := worldmap.Civ.Packs.Bundle(); b != nil && b.Phrases != nil {
-			phraseKeys = b.Phrases.Keys()
+			for _, g := range b.Phrases.GeneratorNames() {
+				phraseKeys = append(phraseKeys, "gen:"+g)
+			}
+			phraseKeys = append(phraseKeys, b.Phrases.Keys()...)
 		}
 	}
 	if worldmap.Civ.Storylets != nil {
@@ -1073,7 +1076,13 @@ func apiPacksPreviewHandler(res http.ResponseWriter, req *http.Request) {
 			"coastal": "true",
 		}
 		for i := 0; i < 3; i++ {
-			if s, ok := b.Phrases.Render(key, sampleVars, sampleTags, worldmap.Civ.Rand); ok {
+			if strings.HasPrefix(key, "gen:") {
+				gName := strings.TrimPrefix(key, "gen:")
+				assigned := map[string]string{"owner": "Alden", "[owner]": "Alden"}
+				if s, ok := b.Phrases.RenderGenerator(gName, sampleVars, sampleTags, assigned, worldmap.Civ.Rand); ok {
+					samples = append(samples, s)
+				}
+			} else if s, ok := b.Phrases.Render(key, sampleVars, sampleTags, worldmap.Civ.Rand); ok {
 				samples = append(samples, s)
 			}
 		}

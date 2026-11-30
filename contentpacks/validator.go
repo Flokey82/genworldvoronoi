@@ -3,37 +3,59 @@ package contentpacks
 import (
 	"fmt"
 	"strings"
+
+	"github.com/Flokey82/go_gens/genstory"
 )
 
 // BuiltinEffectOps lists all sandboxed effect operations natively supported by civ2.
 var BuiltinEffectOps = map[string]bool{
-	"add_stress":        true,
-	"add_opinion":       true,
-	"grant_gold":        true,
-	"add_popularity":    true,
-	"add_karma":         true,
-	"add_epithet":       true,
-	"add_trait":         true,
-	"record_secret":     true,
-	"plant_rumor":       true,
-	"spawn_artifact":    true,
-	"add_tradition":     true,
-	"start_feud":        true,
-	"kill_person":       true,
-	"schedule_followup": true,
+	"add_stress":           true,
+	"add_opinion":          true,
+	"grant_gold":           true,
+	"add_popularity":       true,
+	"add_karma":            true,
+	"damage_reputation":    true,
+	"boost_reputation":     true,
+	"add_epithet":          true,
+	"set_epithet":          true,
+	"add_trait":            true,
+	"remove_trait":         true,
+	"add_status":           true,
+	"remove_status":        true,
+	"set_var":              true,
+	"usurp_throne":         true,
+	"gain_archenemy":       true,
+	"trigger_mental_break": true,
+	"record_secret":        true,
+	"plant_rumor":          true,
+	"spawn_artifact":       true,
+	"add_tradition":        true,
+	"start_feud":           true,
+	"kill_person":          true,
+	"schedule_followup":    true,
 }
 
 // BuiltinPredicates lists all built-in condition predicates natively supported by civ2.
 var BuiltinPredicates = map[string]bool{
-	"has_active_war":     true,
-	"has_active_plague":  true,
-	"has_trade_routes":   true,
-	"has_coastal_city":   true,
-	"magic_at_least":     true,
-	"min_year":           true,
-	"actor_has_trait":    true,
-	"city_has_role":      true,
-	"culture_has_fungi":  true,
+	"has_active_war":      true,
+	"has_active_plague":   true,
+	"has_trade_routes":    true,
+	"has_coastal_city":    true,
+	"has_recent_festival": true,
+	"magic_at_least":      true,
+	"min_year":            true,
+	"weather_is":          true,
+	"recent_disaster":     true,
+	"actor_has_trait":     true,
+	"target_has_trait":    true,
+	"actor_has_status":    true,
+	"target_has_status":   true,
+	"actor_is_ruler":      true,
+	"target_is_ruler":     true,
+	"actor_min_stress":    true,
+	"target_min_stress":   true,
+	"city_has_role":       true,
+	"culture_has_fungi":   true,
 }
 
 // KnownTraits lists valid trait names matching geneticshuman (plus friendly aliases).
@@ -82,12 +104,16 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 	validMagic := map[string]bool{"": true, "None": true, "Subtle": true, "Mythic": true}
 	validRoles := map[string]bool{"person": true, "city": true, "culture": true}
 
-	// Build a global symbol map across all loaded packs so disabled packs don't falsely error
-	// when referencing core symbols.
+	// Build a global symbol & generator map across all loaded packs so disabled packs don't falsely error
+	// when referencing core symbols or generators.
 	allSymbols := make(map[string][]PhraseEntry)
+	allGenerators := make(map[string]GeneratorDef)
 	for _, p := range packs {
 		for k, pool := range p.Phrases {
 			allSymbols[k] = append(allSymbols[k], pool.Entries...)
+		}
+		for k, gen := range p.Generators {
+			allGenerators[k] = gen
 		}
 	}
 	if bundle != nil && bundle.Phrases != nil {
@@ -98,7 +124,7 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 		}
 	}
 
-	checkTemplate := func(packID, file, tpl string) {
+	checkTemplateWithLocals := func(packID, file, tpl string, localPools map[string][]string, assignedKeys map[string]bool) {
 		for _, m := range symbolRe.FindAllStringSubmatch(tpl, -1) {
 			sym := m[1]
 			if _, ok := allSymbols[sym]; !ok {
@@ -125,6 +151,48 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 				})
 			}
 		}
+		if strings.Contains(tpl, "[") && strings.Contains(tpl, "]") {
+			if toks, err := genstory.ExtractGrammarTokens(tpl); err == nil {
+				for _, tok := range toks {
+					for _, mod := range tok.Modifiers {
+						low := strings.ToLower(strings.TrimSpace(mod))
+						if low != "" && low != "cap" {
+							if _, ok := genstory.DefaultModifiers[low]; !ok {
+								issues = append(issues, LintIssue{
+									Severity: "error",
+									PackID:   packID,
+									File:     file,
+									Message:  fmt.Sprintf("unknown genstory modifier :%s in token %s", mod, tok.FullToken),
+								})
+							}
+						}
+					}
+					bare := strings.TrimSuffix(strings.TrimPrefix(tok.Token, "["), "]")
+					hasExplicitPool := bare != tok.Pool
+					if hasExplicitPool {
+						_, inSym := allSymbols[tok.Pool]
+						_, inGen := allGenerators[tok.Pool]
+						_, inBuiltin := BuiltinWordPools[tok.Pool]
+						inDyn := BuiltinDynamicGenerators[tok.Pool]
+						inLocal := localPools != nil && len(localPools[tok.Pool]) > 0
+						if !inSym && !inGen && !inBuiltin && !inDyn && !inLocal {
+							issues = append(issues, LintIssue{
+								Severity: "error",
+								PackID:   packID,
+								File:     file,
+								Message:  fmt.Sprintf("unresolved pool/generator %q in token %s", tok.Pool, tok.FullToken),
+							})
+						}
+					} else {
+						// Bare [var]: ok if in assignedKeys, localPools, global pools, generators, or builtins (or follow-up!).
+						_ = assignedKeys
+					}
+				}
+			}
+		}
+	}
+	checkTemplate := func(packID, file, tpl string) {
+		checkTemplateWithLocals(packID, file, tpl, nil, nil)
 	}
 
 	// Collect all storylet IDs for validating schedule_followup targets.
@@ -159,6 +227,22 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 			}
 			for _, e := range pool.Entries {
 				checkTemplate(pid, file, e.Text)
+			}
+		}
+
+		// Validate declarative nested generators.
+		for gName, gen := range p.Generators {
+			file := p.GeneratorFiles[gName]
+			if len(gen.Templates) == 0 {
+				issues = append(issues, LintIssue{
+					Severity: "warning",
+					PackID:   pid,
+					File:     file,
+					Message:  fmt.Sprintf("generator %q has no templates", gName),
+				})
+			}
+			for _, tpl := range gen.Templates {
+				checkTemplateWithLocals(pid, file, tpl.Text, gen.Pools, nil)
 			}
 		}
 
@@ -222,6 +306,14 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 				}
 			}
 			for _, out := range st.Outcomes {
+				for _, cond := range out.When {
+					if !validPreds[cond.Check] {
+						issues = append(issues, LintIssue{
+							Severity: "warning", PackID: pid, File: file,
+							Message: fmt.Sprintf("storylet %q outcome %q uses unknown condition check %q", st.ID, out.ID, cond.Check),
+						})
+					}
+				}
 				if len(out.Text) == 0 {
 					issues = append(issues, LintIssue{
 						Severity: "error", PackID: pid, File: file,
@@ -244,6 +336,24 @@ func Validate(packs []*LoadedPack, bundle *CompiledBundle, extraPredicates, extr
 								Severity: "error", PackID: pid, File: file,
 								Message: fmt.Sprintf("storylet %q schedules unknown follow-up event %q", st.ID, targetID),
 							})
+						}
+						if timeoutID, _ := eff.Params["on_timeout"].(string); timeoutID != "" && !allStoryletIDs[timeoutID] {
+							issues = append(issues, LintIssue{
+								Severity: "error", PackID: pid, File: file,
+								Message: fmt.Sprintf("storylet %q references unknown on_timeout event %q", st.ID, timeoutID),
+							})
+						}
+						if rawWait, ok := eff.Params["wait_until"].([]any); ok {
+							for _, item := range rawWait {
+								if mp, ok := item.(map[string]any); ok {
+									if chk, _ := mp["check"].(string); chk != "" && !validPreds[chk] {
+										issues = append(issues, LintIssue{
+											Severity: "warning", PackID: pid, File: file,
+											Message: fmt.Sprintf("storylet %q wait_until uses unknown condition check %q", st.ID, chk),
+										})
+									}
+								}
+							}
 						}
 					}
 					for _, pv := range eff.Params {

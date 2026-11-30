@@ -124,10 +124,11 @@ You can expand prose variety, cultural catalogs, and emergent story events **wit
 packs/my_expansion/
 ├── pack.yaml                # Required manifest
 ├── phrases/flavor.yaml      # Additional phrasings & #grammar# symbols
+├── generators/shops.yaml    # Nested genstory sub-generators ([var/shop_name], books, relics, etc.)
 ├── registries/catalog.yaml  # Additional ruins, plagues, and folk ballads
-└── events/stories.yaml      # Declarative storylets & follow-up chains
+└── events/stories.yaml      # Declarative storylets (with assign:, roles, effects & follow-ups)
 ```
-Both `.yaml`/`.yml` and `.json` files are parsed automatically.
+Both `.yaml`/`.yml` and `.json` files are parsed automatically. Every template supports **`go_gens/genstory`** bracket tokens (`[var/pool:mod1:mod2]` with variable storage/reuse, fixed overrides, linguistic modifiers like `:a`, `:nounplural`, `:past`, `:quote`, `:title`, plus built-in `animal`, `color`, `material`, `book_title`, and `shop_name` generators) alongside `#symbols#` and `{vars}` — and stored `[var]` tokens carry across multi-year follow-up storylets! Storylets also support **conditional outcome branching** (`when:` / `fallback:`), **weather & catastrophe triggers** (`weather_is`, `recent_disaster`), **patient multi-year intrigues** (`wait_until` + `max_wait_years` + `on_timeout`), **persistent tagged character statuses** (`add_status` / `remove_status` rendered as UI badges), and wild effects (`usurp_throne`, `gain_archenemy`, `set_epithet`, `damage_reputation` / `boost_reputation`).
 
 #### `pack.yaml`
 ```yaml

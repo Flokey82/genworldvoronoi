@@ -45,9 +45,10 @@ type PersonRecord struct {
 	Education       string   `json:"education,omitempty"`
 	CourtRole       string   `json:"court_role,omitempty"`
 	CourtEntity     string   `json:"court_entity,omitempty"`
-	TutorName       string   `json:"tutor_name,omitempty"`
-	UpbringingNotes []string `json:"upbringing_notes,omitempty"`
-	Vows            []*Vow   `json:"vows,omitempty"`
+	TutorName       string         `json:"tutor_name,omitempty"`
+	UpbringingNotes []string       `json:"upbringing_notes,omitempty"`
+	Statuses        []PersonStatus `json:"statuses,omitempty"`
+	Vows            []*Vow         `json:"vows,omitempty"`
 }
 
 // EventRecord is an indexed causal historical event stored in the Archive.
@@ -210,6 +211,9 @@ func snapshotPerson(p *Person, causeOfDeath string) *PersonRecord {
 	rec.TutorName = p.TutorName
 	if len(p.UpbringingNotes) > 0 {
 		rec.UpbringingNotes = append([]string(nil), p.UpbringingNotes...)
+	}
+	if len(p.Statuses) > 0 {
+		rec.Statuses = append([]PersonStatus(nil), p.Statuses...)
 	}
 	if len(p.Vows) > 0 {
 		rec.Vows = make([]*Vow, len(p.Vows))

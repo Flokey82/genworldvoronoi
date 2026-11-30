@@ -231,16 +231,17 @@ func (m *Manager) Summaries() []PackSummary {
 			LoadOrder:     p.Manifest.LoadOrder,
 			MinMagic:      p.Manifest.MinMagic,
 			Themes:        append([]string(nil), p.Manifest.Themes...),
-			Embedded:      p.Manifest.Embedded,
-			SourcePath:    p.Manifest.SourcePath,
-			Enabled:       m.enabled[p.Manifest.ID],
-			PhraseKeys:    len(p.Phrases),
-			StoryletCount: len(p.Storylets),
-			RuinCount:     len(p.Ruins),
-			PlagueCount:   len(p.Plagues),
-			BalladCount:   len(p.Ballads),
-			ErrorCount:    errByPack[p.Manifest.ID],
-			WarningCount:  warnByPack[p.Manifest.ID],
+			Embedded:       p.Manifest.Embedded,
+			SourcePath:     p.Manifest.SourcePath,
+			Enabled:        m.enabled[p.Manifest.ID],
+			PhraseKeys:     len(p.Phrases),
+			GeneratorCount: len(p.Generators),
+			StoryletCount:  len(p.Storylets),
+			RuinCount:      len(p.Ruins),
+			PlagueCount:    len(p.Plagues),
+			BalladCount:    len(p.Ballads),
+			ErrorCount:     errByPack[p.Manifest.ID],
+			WarningCount:   warnByPack[p.Manifest.ID],
 		})
 	}
 	return out
@@ -268,6 +269,16 @@ func (m *Manager) recompileLocked() {
 		for _, k := range keys {
 			pool := p.Phrases[k]
 			b.Phrases.Set(k, pool.Entries, pool.Replace)
+		}
+
+		// Merge declarative nested generators (e.g. shop_name, relic_desc).
+		gKeys := make([]string, 0, len(p.Generators))
+		for k := range p.Generators {
+			gKeys = append(gKeys, k)
+		}
+		sort.Strings(gKeys)
+		for _, k := range gKeys {
+			b.Phrases.SetGenerator(k, p.Generators[k])
 		}
 
 		// Merge registries.
@@ -343,9 +354,11 @@ func loadPackFromFS(fsys fs.FS, sourcePath string, embedded bool) (*LoadedPack, 
 	manifest.Embedded = embedded
 
 	lp := &LoadedPack{
-		Manifest:    manifest,
-		Phrases:     make(map[string]PhrasePoolDef),
-		PhraseFiles: make(map[string]string),
+		Manifest:       manifest,
+		Phrases:        make(map[string]PhrasePoolDef),
+		PhraseFiles:    make(map[string]string),
+		Generators:     make(map[string]GeneratorDef),
+		GeneratorFiles: make(map[string]string),
 	}
 
 	// Load phrases/*.{yaml,yml,json}
@@ -367,6 +380,24 @@ func loadPackFromFS(fsys fs.FS, sourcePath string, embedded bool) (*LoadedPack, 
 					lp.Phrases[k] = pool
 				}
 				lp.PhraseFiles[k] = path
+			}
+		}
+	}
+
+	// Load generators/*.{yaml,yml,json} (nested genstory-style text generators!)
+	if files, err := listDataFiles(fsys, "generators"); err == nil {
+		for _, path := range files {
+			raw, err := fs.ReadFile(fsys, path)
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", path, err)
+			}
+			var gf GeneratorFile
+			if err := unmarshalDoc(path, raw, &gf); err != nil {
+				return nil, fmt.Errorf("parse %s: %w", path, err)
+			}
+			for k, def := range gf.Generators {
+				lp.Generators[k] = def
+				lp.GeneratorFiles[k] = path
 			}
 		}
 	}

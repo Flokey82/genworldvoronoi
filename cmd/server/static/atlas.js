@@ -90,6 +90,7 @@ async function openPersonBio(id) {
           ${escHtml(p.culture_name || 'Unknown Culture')} · Born Yr ${p.birth_year} · Age ${p.age} · ${p.alive ? 'Living' : ('Died Yr ' + p.death_year + ' (' + escHtml(p.cause_of_death || 'natural causes') + ')')}
         </div>
         <div class="ld-meta" style="margin-top:3px;">Karma ${(p.karma||0).toFixed(2)} · Renown ${(p.popularity||0).toFixed(2)} · Stress ${Math.round(p.stress||0)}</div>
+        ${(p.statuses && p.statuses.length) ? `<div style="margin-top:6px;">${p.statuses.map(st => `<span class="ld-badge magic" title="${escHtml(st.source || st.tag)} (Since Yr ${st.since_year})">${escHtml(st.label || st.tag)}</span>`).join('')}</div>` : ''}
 
         <div class="ld-section-lbl">Visual Family Lineage</div>
         <div class="family-tree">
@@ -352,6 +353,7 @@ async function loadLegendsTab() {
             <button class="ld-fly subtle" onclick="openPersonBio(${p.id})">Lineage</button>
           </div>
           ${p.cause_of_death ? `<div class="ld-meta"><strong>Fate:</strong> ${escHtml(p.cause_of_death)} (Year ${p.death_year})</div>` : ''}
+          ${(p.statuses && p.statuses.length) ? `<div style="margin-top:5px;">${p.statuses.map(st => `<span class="ld-badge magic" title="${escHtml(st.source || st.tag)}">${escHtml(st.label || st.tag)}</span>`).join('')}</div>` : ''}
           ${(p.upbringing_notes && p.upbringing_notes.length) ? `<div class="ld-meta" style="color:var(--ink-body);"><strong>Upbringing:</strong> ${escHtml(p.upbringing_notes.join('; '))}</div>` : ''}
           ${(p.vows && p.vows.length) ? `<div class="ld-meta"><strong>Vows:</strong> ${p.vows.map(v => escHtml(v.description)).join('; ')}</div>` : ''}
           ${(p.artifacts && p.artifacts.length) ? `<div class="ld-meta" style="color:var(--gold-bright);"><strong>Heirlooms:</strong> ${escHtml(p.artifacts.join(', '))}</div>` : ''}

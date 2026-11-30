@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"strings"
 
 	"github.com/Flokey82/genetics"
 	"github.com/Flokey82/genetics/geneticshuman"
@@ -94,8 +95,66 @@ type Person struct {
 	TutorName       string    // Assigned childhood tutor/mentor name
 	CourtRole       CourtRole // Active court/council role if serving a ruler
 	CourtEntity     string    // Name of the realm/tribe/city whose court they serve
-	UpbringingNotes []string  // Formative childhood, parenting & tutoring milestones
-	upbringingStage int       // Tracks completed developmental milestones (ages 7, 11, 15, 18)
+	UpbringingNotes []string       // Formative childhood, parenting & tutoring milestones
+	Statuses        []PersonStatus // Persistent tagged statuses/quirks added or removed by events (e.g. "lunatic_nudist", "disgraced")
+	upbringingStage int            // Tracks completed developmental milestones (ages 7, 11, 15, 18)
+}
+
+// PersonStatus represents a persistent, queryable tagged effect or quirk on a person
+// (e.g., "lunatic_nudist", "haunted", "disgraced", "blessed") that packs can add,
+// branch on, or remove later.
+type PersonStatus struct {
+	Tag         string `json:"tag"`
+	Label       string `json:"label"`
+	SinceYear   int64  `json:"since_year"`
+	ExpiresYear int64  `json:"expires_year,omitempty"` // 0 = permanent until explicitly removed
+	Source      string `json:"source,omitempty"`
+}
+
+// HasStatus reports whether p currently has an active status with the given tag.
+func (p *Person) HasStatus(tag string, curYear int64) bool {
+	if p == nil || tag == "" {
+		return false
+	}
+	for _, st := range p.Statuses {
+		if strings.EqualFold(st.Tag, tag) {
+			if st.ExpiresYear == 0 || curYear <= st.ExpiresYear {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// AddStatus adds or refreshes a tagged status on p.
+func (p *Person) AddStatus(st PersonStatus) {
+	if p == nil || st.Tag == "" {
+		return
+	}
+	if st.Label == "" {
+		st.Label = st.Tag
+	}
+	for i := range p.Statuses {
+		if strings.EqualFold(p.Statuses[i].Tag, st.Tag) {
+			p.Statuses[i] = st
+			return
+		}
+	}
+	p.Statuses = append(p.Statuses, st)
+}
+
+// RemoveStatus removes a tagged status from p. Returns true if removed.
+func (p *Person) RemoveStatus(tag string) bool {
+	if p == nil || tag == "" {
+		return false
+	}
+	for i := range p.Statuses {
+		if strings.EqualFold(p.Statuses[i].Tag, tag) {
+			p.Statuses = append(p.Statuses[:i], p.Statuses[i+1:]...)
+			return true
+		}
+	}
+	return false
 }
 
 // VowKind classifies a person's driving personal arc.

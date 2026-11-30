@@ -19,6 +19,7 @@ type StoryletContext struct {
 	CauseEventID int
 	Vars         map[string]string
 	Tags         map[string]string
+	Assigned     map[string]string // Persistent genstory [var] assignments carried across outcomes & follow-ups!
 }
 
 // PredicateFunc is a Go plugin hook that evaluates a custom storylet condition.
