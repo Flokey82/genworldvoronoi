@@ -267,17 +267,38 @@ civ.RegisterEffect("blessing_of_harvest", func(m *civ2.Civ, ctx *civ2.StoryletCo
 
 ## 🖼️ Screenshots
 
-### SVG Export
+### Grand World Atlas — Live Storms, Relief Shadows & City Inspector
+![Grand World Atlas Overview](images/atlas_overview.png)
+
+### Emergent Chronicles & Story Trail Playback
+![Emergent Chronicles & Story Trail](images/atlas_stories.png)
+
+### Dynastic Houses & Procedural Heraldic Crests
+![Dynastic Houses & Heraldic Crests](images/atlas_houses.png)
+
+### Vernacular Architecture, Natural Dyes & Local Cuisine
+![Vernacular Material Culture](images/atlas_cultures.png)
+
+### Drop-In Content Packs & Live Phrase Tester
+![Content Packs & Phrase Tester](images/atlas_packs.png)
+
+### Classic Map & 3D Exports
+<details>
+<summary>View SVG, Political, Climate, and 3D Blender OBJ Exports</summary>
+
+#### SVG Export
 ![SVG Export](https://raw.githubusercontent.com/Flokey82/genworldvoronoi/master/images/svg.png)
 
-### Political Maps
+#### Political Maps
 ![Political Maps](https://raw.githubusercontent.com/Flokey82/genworldvoronoi/master/images/political.png)
 
-### Biomes & Climate
+#### Biomes & Climate
 ![Biomes](https://raw.githubusercontent.com/Flokey82/genworldvoronoi/master/images/climate.png)
 
-### 3D Export (Blender)
+#### 3D Export (Blender)
 ![OBJ Export](https://raw.githubusercontent.com/Flokey82/genworldvoronoi/master/images/obj.png)
+
+</details>
 
 ---
 

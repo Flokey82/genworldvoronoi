@@ -214,6 +214,8 @@ func main() {
 	router.HandleFunc("/api/packs/toggle", apiPacksToggleHandler)
 	router.HandleFunc("/api/packs/reload", apiPacksReloadHandler)
 	router.HandleFunc("/api/packs/preview", apiPacksPreviewHandler)
+	router.HandleFunc("/api/hud", apiHudHandler)
+	router.HandleFunc("/api/city_detail", apiCityDetailHandler)
 	if useGlobe {
 		router.PathPrefix("/").Handler(http.FileServer(http.Dir("static_cesium")))
 	} else {
@@ -307,18 +309,24 @@ func tickCenturyHandler(res http.ResponseWriter, req *http.Request) {
 	worldMu.Lock()
 	for i := 0; i < 100; i++ {
 		worldmap.Tick()
+		worldmap.Geo.Calendar.TickYear()
 	}
+	year := worldmap.Geo.Calendar.GetYear()
 	worldMu.Unlock()
 	tileCache.clear()
-	log.Println("tickCenturyHandler")
+	log.Printf("tickCenturyHandler -> Year %d", year)
+	writeJSON(res, map[string]any{"year": year})
 }
 
 func tickYearHandler(res http.ResponseWriter, req *http.Request) {
 	worldMu.Lock()
 	worldmap.Tick()
+	worldmap.Geo.Calendar.TickYear()
+	year := worldmap.Geo.Calendar.GetYear()
 	worldMu.Unlock()
 	tileCache.clear()
-	log.Println("tickYearHandler")
+	log.Printf("tickYearHandler -> Year %d", year)
+	writeJSON(res, map[string]any{"year": year})
 }
 
 func tickDayHandler(res http.ResponseWriter, req *http.Request) {
@@ -1075,4 +1083,190 @@ func apiPacksPreviewHandler(res http.ResponseWriter, req *http.Request) {
 		"key":     key,
 		"samples": samples,
 	})
+}
+
+func apiHudHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	snap := worldmap.GetWeatherSnapshot()
+	eras := worldmap.Civ.ComputeEras()
+	curEra := "Age of First Hearths"
+	if len(eras) > 0 {
+		curEra = eras[len(eras)-1].Name
+	}
+	activeWars := 0
+	for _, w := range worldmap.Civ.Wars {
+		if w.Active {
+			activeWars++
+		}
+	}
+	activePlagues := 0
+	for _, pl := range worldmap.Civ.Plagues {
+		if pl.Active {
+			activePlagues++
+		}
+	}
+	enabledPacks := 0
+	if worldmap.Civ.Packs != nil {
+		for _, s := range worldmap.Civ.Packs.Summaries() {
+			if s.Enabled {
+				enabledPacks++
+			}
+		}
+	}
+	totalP, livingP, _, totalEv := worldmap.Archive.Stats()
+	season := "Spring"
+	switch {
+	case snap.DayOfYear >= 80 && snap.DayOfYear < 172:
+		season = "Spring"
+	case snap.DayOfYear >= 172 && snap.DayOfYear < 265:
+		season = "Summer"
+	case snap.DayOfYear >= 265 && snap.DayOfYear < 355:
+		season = "Autumn"
+	default:
+		season = "Winter"
+	}
+	enso := "Neutral"
+	if snap.ClimateAnomaly > 0.35 {
+		enso = "El Niño (Warm)"
+	} else if snap.ClimateAnomaly < -0.35 {
+		enso = "La Niña (Cool)"
+	}
+	payload := map[string]any{
+		"year":           snap.Year,
+		"day_of_year":    snap.DayOfYear,
+		"season":         season,
+		"current_era":    curEra,
+		"magic_level":    worldmap.Civ.MagicLevel.String(),
+		"enso":           enso,
+		"active_storms":  len(snap.Storms),
+		"active_droughts": len(snap.Droughts),
+		"active_wars":    activeWars,
+		"active_plagues": activePlagues,
+		"cities":         len(worldmap.Civ.Cities.Objects),
+		"cultures":       len(worldmap.Civ.Cultures.Objects),
+		"houses":         len(worldmap.Civ.Houses),
+		"wonders":        len(worldmap.Civ.Wonders),
+		"living_people":  livingP,
+		"total_people":   totalP,
+		"total_events":   totalEv,
+		"enabled_packs":  enabledPacks,
+	}
+	worldMu.RUnlock()
+	writeJSON(res, payload)
+}
+
+func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
+	name := strings.TrimSpace(req.URL.Query().Get("name"))
+	worldMu.RLock()
+	var target *civ2.City
+	for _, c := range worldmap.Civ.Cities.Objects {
+		if strings.EqualFold(c.Name, name) {
+			target = c
+			break
+		}
+	}
+	if target == nil {
+		worldMu.RUnlock()
+		http.Error(res, "city not found", http.StatusNotFound)
+		return
+	}
+
+	var lat, lon float64
+	if target.ID >= 0 && target.ID < len(worldmap.Geo.LatLon) {
+		lat, lon = worldmap.Geo.LatLon[target.ID][0], worldmap.Geo.LatLon[target.ID][1]
+	}
+	ley := 0.0
+	if target.ID >= 0 && target.ID < len(worldmap.Geo.LeyIntensity) {
+		ley = worldmap.Geo.LeyIntensity[target.ID]
+	}
+
+	payload := map[string]any{
+		"id":          target.ID,
+		"name":        target.Name,
+		"population":  target.Population,
+		"founded":     target.Founded,
+		"lat":         lat,
+		"lon":         lon,
+		"climate":     string(worldmap.Civ.ClassifyRegionClimate(target.ID)),
+		"weather":     worldmap.Geo.WeatherAtmospherePhrase(target.ID),
+		"flavor_text": worldmap.Civ.GenerateCityFlavorText(target),
+		"ley":         ley,
+	}
+
+	if target.Culture != nil {
+		c := target.Culture
+		payload["culture_id"] = c.ID
+		payload["culture_name"] = c.Name
+		if c.Architecture != nil {
+			payload["arch_style"] = c.Architecture.StyleName
+			payload["arch_desc"] = c.Architecture.Description()
+		}
+		if c.Attire != nil {
+			payload["dyes"] = []civ2.DyeSwatch{c.Attire.PrimaryDye, c.Attire.AccentDye, c.Attire.NobleDye}
+			payload["everyday_dress"] = c.Attire.EverydayDress
+		}
+		if c.Cuisine != nil {
+			payload["feast_dish"] = c.Cuisine.FeastDish()
+			payload["signature_drink"] = c.Cuisine.SignatureDrinkName()
+		}
+	}
+
+	// Ruler & Court advisors for this city!
+	if target.GoverningPeople != nil {
+		if target.GoverningPeople.Leadership != nil && target.GoverningPeople.Leadership.Leader != nil {
+			ldr := target.GoverningPeople.Leadership.Leader
+			payload["ruler"] = map[string]any{
+				"id":    ldr.ID,
+				"name":  ldr.Name(),
+				"title": ldr.Title,
+				"alive": !ldr.Dead(),
+			}
+		}
+		if target.GoverningPeople.Court != nil {
+			type cmDTO struct {
+				PersonID int    `json:"person_id"`
+				Name     string `json:"name"`
+				Title    string `json:"title"`
+				Role     string `json:"role"`
+				Agenda   string `json:"agenda"`
+			}
+			var advisors []cmDTO
+			for _, cm := range target.GoverningPeople.Court.Members {
+				if cm != nil && cm.Person != nil && !cm.Person.Dead() {
+					advisors = append(advisors, cmDTO{
+						PersonID: cm.Person.ID,
+						Name:     cm.Person.Name(),
+						Title:    cm.Title,
+						Role:     string(cm.Role),
+						Agenda:   string(cm.Agenda),
+					})
+				}
+			}
+			payload["court"] = advisors
+		}
+	}
+
+	var wonders []string
+	for _, w := range worldmap.Civ.Wonders {
+		if w.RegionID == target.ID {
+			wonders = append(wonders, w.Name)
+		}
+	}
+	payload["wonders"] = wonders
+
+	var activePlagues []string
+	for _, pl := range worldmap.Civ.Plagues {
+		if pl.Active {
+			for _, cid := range pl.InfectedCityIDs {
+				if cid == target.ID {
+					activePlagues = append(activePlagues, pl.Name)
+					break
+				}
+			}
+		}
+	}
+	payload["active_plagues"] = activePlagues
+
+	worldMu.RUnlock()
+	writeJSON(res, payload)
 }

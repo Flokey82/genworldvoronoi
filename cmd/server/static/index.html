@@ -3,246 +3,147 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GenWorldVoronoi | Explorer</title>
-  
+  <title>GenWorldVoronoi | Grand World Atlas</title>
+
   <!-- Leaflet & Vendor Styles -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.3/leaflet.css" />
   <link rel="stylesheet" href="vendor/leaflet-measure/leaflet-measure.css" />
-  
-  <!-- Custom Styles -->
   <link rel="stylesheet" href="style.css" />
-  <style>
-    #legends-drawer {
-      position: fixed;
-      top: 14px;
-      right: 14px;
-      bottom: 14px;
-      width: min(520px, calc(100vw - 320px));
-      z-index: 1200;
-      display: none;
-      flex-direction: column;
-      background: rgba(15, 23, 42, 0.94);
-      backdrop-filter: blur(16px);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-      border-radius: 14px;
-      color: #e2e8f0;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.55);
-      overflow: hidden;
-    }
-    #legends-drawer.open { display: flex; }
-    .ld-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 16px; border-bottom: 1px solid rgba(148,163,184,0.18);
-      background: rgba(30, 41, 59, 0.7);
-    }
-    .ld-header h2 { margin: 0; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
-    .ld-tabs {
-      display: flex; gap: 4px; padding: 8px 12px; flex-wrap: wrap;
-      border-bottom: 1px solid rgba(148,163,184,0.14);
-      background: rgba(15, 23, 42, 0.6);
-    }
-    .ld-tab {
-      background: rgba(51, 65, 85, 0.55); color: #cbd5e1; border: 1px solid transparent;
-      border-radius: 7px; padding: 5px 10px; font-size: 0.76rem; cursor: pointer;
-    }
-    .ld-tab.active { background: #3b82f6; color: #fff; }
-    .ld-subfilters { display: flex; gap: 6px; padding: 8px 14px 0; flex-wrap: wrap; }
-    .ld-pill {
-      background: rgba(51,65,85,0.5); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.2);
-      border-radius: 999px; padding: 3px 10px; font-size: 0.72rem; cursor: pointer;
-    }
-    .ld-pill.active { background: #6366f1; color: #fff; border-color: #818cf8; }
-    .ld-body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
-    .ld-card {
-      background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148,163,184,0.16);
-      border-radius: 10px; padding: 12px; font-size: 0.82rem; line-height: 1.5;
-    }
-    .ld-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
-    .ld-title { font-weight: 700; font-size: 0.92rem; color: #f8fafc; }
-    .ld-badge {
-      display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 0.68rem;
-      font-weight: 600; background: rgba(99,102,241,0.25); color: #c7d2fe; margin-right: 4px;
-    }
-    .ld-badge.tragic { background: rgba(239,68,68,0.22); color: #fca5a5; }
-    .ld-badge.triumphant { background: rgba(34,197,94,0.22); color: #86efac; }
-    .ld-badge.epic { background: rgba(245,158,11,0.22); color: #fcd34d; }
-    .ld-badge.heartwarming { background: rgba(236,72,153,0.22); color: #f9a8d4; }
-    .ld-prose { white-space: pre-line; color: #cbd5e1; margin: 6px 0; }
-    .ld-meta { font-size: 0.74rem; color: #94a3b8; }
-    .ld-swatch {
-      display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px;
-      border-radius: 6px; background: rgba(15,23,42,0.7); font-size: 0.72rem; margin: 2px 4px 2px 0;
-    }
-    .ld-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.4); display: inline-block; }
-    .ld-fly {
-      background: rgba(59,130,246,0.2); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35);
-      border-radius: 6px; padding: 3px 8px; font-size: 0.7rem; cursor: pointer; white-space: nowrap; text-decoration: none;
-    }
-    .ld-fly:hover { background: rgba(59,130,246,0.4); }
-    .ld-arch-row { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
-    .ld-arch-row img { width: 150px; height: 112px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.25); flex-shrink: 0; }
-    .ld-crest-row { display: flex; gap: 12px; align-items: center; margin: 6px 0; }
-    .ld-crest-row img { width: 64px; height: 74px; flex-shrink: 0; filter: drop-shadow(0 3px 6px rgba(0,0,0,0.45)); }
-    .ld-verse {
-      border-left: 3px solid #f59e0b; padding: 6px 10px; margin: 6px 0;
-      background: rgba(15,23,42,0.55); border-radius: 0 6px 6px 0; font-style: italic; color: #e2e8f0;
-    }
-    .ld-link { color: #93c5fd; cursor: pointer; text-decoration: underline dotted rgba(147,197,253,0.55); }
-    .ld-link:hover { color: #bfdbfe; }
-    .ld-section-lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin: 8px 0 3px; font-weight: 600; }
-    #bio-modal-backdrop {
-      position: fixed; inset: 0; z-index: 1500; display: none;
-      align-items: center; justify-content: center;
-      background: rgba(2, 6, 23, 0.72); backdrop-filter: blur(6px);
-    }
-    #bio-modal-backdrop.open { display: flex; }
-    #bio-modal {
-      width: min(560px, 92vw); max-height: 84vh; display: flex; flex-direction: column;
-      background: rgba(15, 23, 42, 0.97); border: 1px solid rgba(148,163,184,0.28);
-      border-radius: 14px; color: #e2e8f0; box-shadow: 0 24px 60px rgba(0,0,0,0.65); overflow: hidden;
-    }
-    #bio-modal-body { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-  </style>
 </head>
 <body>
   <div id="app">
-    <!-- Sidebar -->
-    <aside id="sidebar" class="glass-panel">
-      <header>
-        <h1><i data-lucide="globe"></i> GenWorld</h1>
-      </header>
-      
-      <!-- Map Display Mode -->
-      <div class="sidebar-section">
-        <h2>Map Mode</h2>
-        <select id="displayModeSelect" class="styled-select">
-          <!-- Options populated by JS -->
-        </select>
-      </div>
-      
-      <!-- Layer Toggles -->
-      <div class="sidebar-section">
-        <h2>Layers</h2>
-        <div class="control-grid">
-          <button id="btn-rivers" class="btn-toggle" title="Toggle Rivers">
-            <i data-lucide="waves"></i> Rivers
-          </button>
-          <button id="btn-trade" class="btn-toggle" title="Toggle Trade Routes">
-            <i data-lucide="route"></i> Trade
-          </button>
-          <button id="btn-shadows" class="btn-toggle" title="Toggle Shadows">
-            <i data-lucide="layers"></i> Shadows
-          </button>
-          <button id="btn-aspect" class="btn-toggle" title="Toggle Aspect Shading">
-            <i data-lucide="sun"></i> Aspect
-          </button>
-          <button id="btn-tribes" class="btn-toggle active" title="Toggle Tribes">
-            <i data-lucide="users"></i> Tribes
-          </button>
-          <button id="btn-storms" class="btn-toggle active" title="Toggle Live Storms & Droughts">
-            <i data-lucide="cloud-lightning"></i> Storms
-          </button>
-          <button id="btn-landmarks" class="btn-toggle active" title="Toggle Wonders, Ruins, Mythic Beasts & Plagues">
-            <i data-lucide="compass"></i> Legends
-          </button>
-        </div>
-        
-        <div class="sidebar-section" style="margin-top: 1rem;">
-          <h3>Borders</h3>
-          <select id="borderSelect" class="styled-select">
-            <!-- Options populated by JS -->
-          </select>
-        </div>
-
-        <div class="sidebar-section" style="margin-top: 1rem;">
-          <h3>Vectors</h3>
-          <select id="vectorSelect" class="styled-select">
-            <!-- Options populated by JS -->
-          </select>
-        </div>
-      </div>
-      
-      <!-- Simulation Controls -->
-      <div class="sidebar-section">
-        <h2>Simulation</h2>
-        <div class="simulation-controls">
-          <div class="control-grid">
-            <button id="btn-tick-day" class="btn-secondary" title="Advance Weather 2 Days">
-              <i data-lucide="wind"></i> +2 Days
-            </button>
-            <button id="btn-watch-weather" class="btn-secondary" title="Animate Live Cyclones & Clouds">
-              <i data-lucide="cloud-rain"></i> <span id="weather-play-text">Watch</span>
-            </button>
-            <button id="btn-tick-year" class="btn-secondary">
-              <i data-lucide="calendar"></i> Year
-            </button>
-            <button id="btn-tick-century" class="btn-secondary">
-              <i data-lucide="fast-forward"></i> Century
-            </button>
-          </div>
-          <button id="btn-play-pause" class="btn-play">
-            <i data-lucide="play" id="play-icon"></i> <span id="play-text">Play Simulation</span>
-          </button>
-          <button id="btn-legends" class="btn-secondary" style="width:100%; margin-top: 6px;" title="Open Legends, Cultures & Ecology Atlas [L]">
-            <i data-lucide="book-open"></i> Legends &amp; World Atlas
-          </button>
-        </div>
-      </div>
-
-      <!-- Time of Day -->
-      <div class="sidebar-section">
-        <h2>Time of Day</h2>
-        <div style="display: flex; align-items: center; gap: 1rem;">
-          <input type="range" id="timeOfDayRange" min="0" max="23.99" step="0.1" value="12" style="flex-grow: 1;">
-          <span id="timeOfDayLabel" style="min-width: 40px; font-variant-numeric: tabular-nums;">12:00</span>
-        </div>
-      </div>
-      
-      <!-- Legend -->
-      <div id="legend-section" class="sidebar-section">
-        <h2>Legend</h2>
-        <div id="legend-container" class="legend-grid">
-          <!-- Populated by JS -->
-        </div>
-      </div>
-      
-      <!-- Help -->
-      <div class="sidebar-section">
-        <h2>Help</h2>
-        <div style="font-size: 0.75rem; color: var(--text-muted); line-height: 1.5;">
-          <p>• Click on cities to see details.</p>
-          <p>• Use the measure tool (top left) for distances.</p>
-          <p>• Shortcuts: [D] Display Mode, [B] Borders, [W] Vectors, [R] Rivers, [S] Shadows, [A] Aspect.</p>
-        </div>
-      </div>
-    </aside>
-    
-    <!-- Map Container -->
+    <!-- Map Container (Full-Bleed) -->
     <main id="map"></main>
-    
-    <!-- Info Panel -->
-    <section id="info-panel" class="glass-panel">
-      <div class="info-header">
-        <h3 id="info-title">City Name</h3>
-        <button id="btn-close-info" class="btn-close">
-          <i data-lucide="x"></i>
+
+    <!-- Floating Left Dock Toggle -->
+    <button id="dock-toggle-btn" title="Toggle Cartographer's Dock [M]">
+      <i data-lucide="compass"></i>
+    </button>
+
+    <!-- Floating Top Epoch HUD -->
+    <header id="epoch-hud" aria-label="World Status HUD">
+      <div class="hud-brand">
+        <div>
+          <div class="hud-era" id="hud-era">Age of First Hearths</div>
+          <div class="hud-date" id="hud-date">Year 0 · Spring</div>
+        </div>
+      </div>
+      <div class="hud-pills" id="hud-pills">
+        <span class="hud-chip gold" id="hud-cities">Cities: —</span>
+        <span class="hud-chip magic" id="hud-magic">Magic: Subtle</span>
+        <span class="hud-chip" id="hud-weather">Weather: Calm</span>
+        <span class="hud-chip danger" id="hud-crises" style="display:none;"></span>
+      </div>
+      <div class="hud-actions">
+        <button id="hud-clear-trail" class="hud-btn" style="display:none;" title="Clear Story Trail on Map">
+          <i data-lucide="x"></i> Clear Trail
+        </button>
+        <button id="hud-tick-year" class="hud-btn" title="Advance 1 Year">
+          <i data-lucide="calendar"></i> +1y
+        </button>
+        <button id="hud-tick-century" class="hud-btn" title="Advance 100 Years">
+          <i data-lucide="fast-forward"></i> +100y
+        </button>
+        <button id="btn-legends" class="hud-btn primary" title="Open Grand World Atlas [L]">
+          <i data-lucide="book-open"></i> World Atlas
         </button>
       </div>
-      <div id="info-body" class="info-content">
-        <!-- Populated by JS -->
+    </header>
+
+    <!-- Floating Collapsible Cartographer's Dock -->
+    <aside id="sidebar" aria-label="Cartographer Controls">
+      <div class="dock-head">
+        <h1 class="dock-title"><i data-lucide="globe"></i> Cartographer</h1>
+        <button id="btn-collapse-dock" class="btn-close" title="Collapse Dock [M]"><i data-lucide="panel-left-close"></i></button>
       </div>
+
+      <div class="dock-section">
+        <p class="dock-label">Map Projection Mode</p>
+        <select id="displayModeSelect" class="styled-select"></select>
+      </div>
+
+      <div class="dock-section">
+        <p class="dock-label">Map Overlays</p>
+        <div class="control-grid">
+          <button id="btn-rivers" class="btn-toggle" title="Toggle Rivers [R]"><i data-lucide="waves"></i> Rivers</button>
+          <button id="btn-trade" class="btn-toggle" title="Toggle Trade Routes"><i data-lucide="route"></i> Trade</button>
+          <button id="btn-shadows" class="btn-toggle" title="Toggle Relief Shadows [S]"><i data-lucide="layers"></i> Shadows</button>
+          <button id="btn-aspect" class="btn-toggle" title="Toggle Aspect Shading [A]"><i data-lucide="sun"></i> Aspect</button>
+          <button id="btn-tribes" class="btn-toggle active" title="Toggle Nomadic Clans"><i data-lucide="users"></i> Clans</button>
+          <button id="btn-storms" class="btn-toggle active" title="Toggle Live Storms &amp; Droughts"><i data-lucide="cloud-lightning"></i> Storms</button>
+          <button id="btn-landmarks" class="btn-toggle active" title="Toggle Wonders, Ruins, Mythic Beasts &amp; Plagues" style="grid-column: span 2;">
+            <i data-lucide="sparkles"></i> Legends Pins (Wonders, Ruins &amp; Plagues)
+          </button>
+        </div>
+      </div>
+
+      <div class="dock-section">
+        <div class="control-grid">
+          <div>
+            <p class="dock-label" style="margin-bottom:4px;">Borders [B]</p>
+            <select id="borderSelect" class="styled-select"></select>
+          </div>
+          <div>
+            <p class="dock-label" style="margin-bottom:4px;">Vectors [W]</p>
+            <select id="vectorSelect" class="styled-select"></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="dock-section">
+        <p class="dock-label">Time &amp; Weather Simulation</p>
+        <div class="control-grid">
+          <button id="btn-tick-day" class="btn-secondary" title="Advance Weather 2 Days"><i data-lucide="wind"></i> +2 Days</button>
+          <button id="btn-watch-weather" class="btn-secondary" title="Animate Live Cyclones"><i data-lucide="cloud-rain"></i> <span id="weather-play-text">Watch</span></button>
+          <button id="btn-tick-year" class="btn-secondary"><i data-lucide="calendar"></i> +Year</button>
+          <button id="btn-tick-century" class="btn-secondary"><i data-lucide="fast-forward"></i> +Century</button>
+        </div>
+        <button id="btn-play-pause" class="btn-play">
+          <i data-lucide="play" id="play-icon"></i> <span id="play-text">Play Chronicle</span>
+        </button>
+      </div>
+
+      <div class="dock-section">
+        <p class="dock-label">Solar Time of Day</p>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <input type="range" id="timeOfDayRange" min="0" max="23.99" step="0.1" value="12" style="flex:1; accent-color: var(--gold);">
+          <span id="timeOfDayLabel" style="min-width:40px; font-size:0.78rem; font-variant-numeric:tabular-nums; color:var(--gold-bright);">12:00</span>
+        </div>
+      </div>
+
+      <div class="dock-section">
+        <p class="dock-label">Biome Legend</p>
+        <div id="legend-container" class="legend-grid"></div>
+      </div>
+
+      <div class="dock-section" style="font-size:0.7rem; color:var(--ink-muted); line-height:1.45; border-top:1px solid var(--border-subtle); padding-top:8px;">
+        <strong>Shortcuts:</strong> [L] Atlas · [M] Dock · [D] Mode · [B] Borders · [W] Vectors · [R] Rivers · [S] Shadows
+      </div>
+    </aside>
+
+    <!-- Rich City Inspector Card -->
+    <section id="info-panel" aria-label="City Inspector">
+      <div class="info-header">
+        <h3 id="info-title">Settlement</h3>
+        <button id="btn-close-info" class="btn-close" aria-label="Close city inspector"><i data-lucide="x"></i></button>
+      </div>
+      <div id="info-body" class="info-content"></div>
     </section>
 
-    <!-- Legends & World Atlas Drawer -->
-    <section id="legends-drawer" aria-label="Legends and World Atlas">
+    <!-- Grand World Atlas Drawer -->
+    <section id="legends-drawer" aria-label="Grand World Atlas">
       <div class="ld-header">
-        <h2><i data-lucide="book-open"></i> Legends &amp; World Atlas</h2>
+        <h2><i data-lucide="book-open"></i> Grand World Atlas</h2>
         <div style="display:flex; gap:6px; align-items:center;">
           <a href="api/chronicle.md" class="ld-fly" title="Download Chronicle Book (.md)">↓ .MD</a>
           <a href="api/chronicle.json" class="ld-fly" title="Download Full Chronicle (.json)">↓ .JSON</a>
-          <button id="btn-refresh-legends" class="ld-fly" title="Refresh">Refresh</button>
-          <button id="btn-close-legends" class="btn-close"><i data-lucide="x"></i></button>
+          <button id="btn-refresh-legends" class="ld-fly subtle" title="Refresh" aria-label="Refresh atlas">↻</button>
+          <button id="btn-close-legends" class="btn-close" aria-label="Close Grand World Atlas"><i data-lucide="x"></i></button>
         </div>
+      </div>
+      <div class="ld-search-bar">
+        <i data-lucide="search" style="width:14px; height:14px; color:var(--ink-muted);"></i>
+        <input id="ld-search" type="search" placeholder="Filter stories, houses, people, cultures, species, or packs..." />
       </div>
       <div class="ld-tabs" id="ld-tabs">
         <button class="ld-tab active" data-tab="stories">Stories</button>
@@ -252,23 +153,23 @@
         <button class="ld-tab" data-tab="cultures">Cultures</button>
         <button class="ld-tab" data-tab="ecology">Ecology</button>
         <button class="ld-tab" data-tab="people">Heroes &amp; Villains</button>
-        <button class="ld-tab" data-tab="intrigue">Intrigue &amp; Courts</button>
+        <button class="ld-tab" data-tab="intrigue">Courts &amp; Intrigue</button>
         <button class="ld-tab" data-tab="wars">Wars &amp; Relics</button>
         <button class="ld-tab" data-tab="ages">Ages &amp; Magic</button>
         <button class="ld-tab" data-tab="packs">Packs</button>
       </div>
       <div class="ld-subfilters" id="ld-subfilters"></div>
       <div class="ld-body" id="ld-body">
-        <div class="ld-meta">Open after ticking history to browse emergent sagas, cultures, houses, myths, and ruins.</div>
+        <div class="ld-meta">Tick history or explore the tabs above to browse emergent sagas, houses, architecture, ecology, and packs.</div>
       </div>
     </section>
 
-    <!-- Character Biography Modal -->
+    <!-- Character Biography & Visual Family Tree Modal -->
     <div id="bio-modal-backdrop" role="dialog" aria-modal="true" aria-label="Character Biography">
       <div id="bio-modal">
         <div class="ld-header">
           <h2 id="bio-modal-title">Biography</h2>
-          <button id="btn-close-bio" class="btn-close"><i data-lucide="x"></i></button>
+          <button id="btn-close-bio" class="btn-close" aria-label="Close character biography"><i data-lucide="x"></i></button>
         </div>
         <div id="bio-modal-body"></div>
       </div>
@@ -280,972 +181,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet-hash/0.2.1/leaflet-hash.min.js"></script>
   <script src="vendor/leaflet-measure/leaflet-measure.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
-  
-  <script type="text/javascript">
-    // --- Constants & State ---
-    const displayModeNames = [
-      'Terrain', 'OceanPressure', 'Moisture', 'Rainfall', 'Flux',
-      'PlateCompression', 'Earthquakes', 'Volcanism', 'Rockslide', 'Flood',
-      'ErosionA', 'ErosionB', 'Steepness', 'Slope', 'CityStates',
-      'Empires', 'Cultures', 'Religions', 'Species', 'Plates',
-      'Elevation', 'Temperature', 'OceanTemp', 'Insolation', 'Population',
-      'Suitability', 'SoilExhaustion', 'Tribes', 'CloudCover', 'EffectiveSunlight', 'Drought'
-    ];
-    
-    const drawVectorModeNames = ['None', 'Wind', 'LocalWind', 'Currents'];
-    const displayModeBordersNames = ['Empires', 'CityStates', 'Cultures', 'Plates', 'Biomes', 'None'];
-
-    let state = {
-      displayMode: 0,
-      drawVectorMode: 0,
-      drawRivers: false,
-      drawTradeRoutes: false,
-      drawLakes: false,
-      drawShadows: false,
-      drawAspectShadows: false,
-      drawTribes: true,
-      drawStorms: true,
-      displayModeBorders: 5,
-      timeOfDay: 12,
-      isSimulating: false,
-      simInterval: null,
-      isWatchingWeather: false,
-      weatherInterval: null
-    };
-
-    // --- Biome Legend Data ---
-    const biomeLegend = [
-      { name: 'Tropical Rainforest', color: '#004d00' },
-      { name: 'Tropical Savannah', color: '#77dd77' },
-      { name: 'Subtropical Desert', color: '#e2725b' },
-      { name: 'Temperate Rainforest', color: '#316650' },
-      { name: 'Temperate Forest', color: '#448c48' },
-      { name: 'Shrubland', color: '#b2ac88' },
-      { name: 'Temperate Grassland', color: '#96ad73' },
-      { name: 'Boreal Forest', color: '#006262' },
-      { name: 'Tundra', color: '#99badd' },
-      { name: 'Ice', color: '#ffffff' }
-    ];
-
-    // --- Initialization ---
-    const map = L.map('map', {
-      crs: L.CRS.EPSG3857,
-      zoomControl: true
-    }).setView([0, 0], 1);
-
-    new L.Hash(map);
-
-    const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers}&trade={trade}&lakes={lakes}&shadows={shadows}&aspectshadows={aspectshadows}', {
-      attribution: '&copy; GenWorld',
-      maxZoom: 20, minZoom: 1, tms: true,
-      d: () => state.displayMode,
-      vectors: () => state.drawVectorMode,
-      rivers: () => state.drawRivers,
-      trade: () => state.drawTradeRoutes,
-      lakes: () => state.drawLakes,
-      shadows: () => state.drawShadows,
-      aspectshadows: () => state.drawAspectShadows
-    }).addTo(map);
-
-    const geojsonLayer = L.geoJSON().addTo(map);
-    const weatherLayer = L.layerGroup().addTo(map);
-
-    // --- UI population ---
-    function initUI() {
-      const modeSelect = document.getElementById('displayModeSelect');
-      displayModeNames.forEach((name, i) => {
-        const opt = document.createElement('option');
-        opt.value = i;
-        opt.innerText = name;
-        modeSelect.appendChild(opt);
-      });
-
-      const borderSelect = document.getElementById('borderSelect');
-      displayModeBordersNames.forEach((name, i) => {
-        const opt = document.createElement('option');
-        opt.value = i;
-        opt.innerText = name;
-        if (i === state.displayModeBorders) opt.selected = true;
-        borderSelect.appendChild(opt);
-      });
-
-      const vectorSelect = document.getElementById('vectorSelect');
-      drawVectorModeNames.forEach((name, i) => {
-        const opt = document.createElement('option');
-        opt.value = i;
-        opt.innerText = name;
-        vectorSelect.appendChild(opt);
-      });
-
-      populateLegend();
-      lucide.createIcons();
-    }
-
-    function populateLegend() {
-      const container = document.getElementById('legend-container');
-      container.innerHTML = '';
-      biomeLegend.forEach(item => {
-        const div = document.createElement('div');
-        div.className = 'legend-item';
-        div.innerHTML = `<div class="legend-color" style="background: ${item.color}"></div><span>${item.name}</span>`;
-        container.appendChild(div);
-      });
-    }
-
-    // --- Handlers ---
-    function updateMap() {
-      tl.redraw();
-      reloadGeoJSON();
-    }
-
-    function reloadGeoJSON() {
-      geojsonLayer.clearLayers();
-      const bounds = map.getBounds();
-      const zoom = map.getZoom();
-      const params = `${zoom}/${bounds.getNorth()}/${bounds.getWest()}/${bounds.getSouth()}/${bounds.getEast()}`;
-
-      // Cities & Tribes
-      fetch(`geojson_cities/${params}`)
-        .then(r => r.json())
-        .then(data => {
-          L.geoJSON(data, {
-            filter: (feature) => {
-              if (feature.properties.type === 'tribe') return state.drawTribes;
-              return true;
-            },
-            onEachFeature: (feature, layer) => {
-              layer.on('click', (e) => {
-                L.DomEvent.stopPropagation(e);
-                showInfoPanel(feature.properties);
-              });
-            },
-            pointToLayer: (feature, latlng) => {
-              const isTribe = feature.properties.type === 'tribe';
-              const label = isTribe ? `[T] ${feature.properties.name}` : feature.properties.name;
-              const color = isTribe ? '#f59e0b' : (feature.properties.population > 0 ? '#3b82f6' : '#94a3b8');
-              
-              return L.marker(latlng, {
-                icon: L.divIcon({
-                  className: 'text-labels' + (feature.properties.population > 0 || isTribe ? '' : ' grey'),
-                  html: `<span style="color: ${color}">&#x2022; ${label}</span>`
-                })
-              });
-            }
-          }).addTo(geojsonLayer);
-        });
-
-      // Borders
-      fetch(`geojson_borders/${params}?d=${state.displayModeBorders}`)
-        .then(r => r.json())
-        .then(data => {
-          L.geoJSON(data, {
-            style: { color: 'white', opacity: 0.3, weight: 1 }
-          }).addTo(geojsonLayer);
-        });
-
-      reloadWeather();
-    }
-
-    function reloadWeather() {
-      weatherLayer.clearLayers();
-      if (!state.drawStorms) return;
-      fetch('api/weather')
-        .then(r => r.json())
-        .then(data => {
-          // Draw regional drought zones as dashed amber/red circles.
-          (data.droughts || []).forEach(dr => {
-            L.circle([dr.lat, dr.lon], {
-              radius: dr.radius_deg * 111000,
-              color: '#f59e0b',
-              fillColor: '#ef4444',
-              fillOpacity: 0.12 + dr.severity * 0.16,
-              weight: 1.5,
-              dashArray: '6, 4'
-            }).bindTooltip(`Drought (Severity ${Math.round(dr.severity * 100)}%, ${dr.days_left}d left)`).addTo(weatherLayer);
-          });
-
-          // Draw live cyclones, extratropical storms, and blizzards with tracks.
-          (data.storms || []).forEach(st => {
-            const isCyclone = st.kind === 0;
-            const isBlizzard = st.kind === 2;
-            const color = isCyclone ? '#ef4444' : (isBlizzard ? '#38bdf8' : '#a855f7');
-            const glyph = isCyclone ? '🌀' : (isBlizzard ? '❄️' : '🌩️');
-
-            if (st.track && st.track.length > 1) {
-              // Split track segments across antimeridian (+/-180°) to avoid horizontal wrap lines.
-              let seg = [st.track[0]];
-              for (let k = 1; k < st.track.length; k++) {
-                if (Math.abs(st.track[k][1] - st.track[k - 1][1]) > 180) {
-                  if (seg.length > 1) L.polyline(seg, { color, weight: 2, opacity: 0.65, dashArray: '4, 4' }).addTo(weatherLayer);
-                  seg = [st.track[k]];
-                } else {
-                  seg.push(st.track[k]);
-                }
-              }
-              if (seg.length > 1) L.polyline(seg, { color, weight: 2, opacity: 0.65, dashArray: '4, 4' }).addTo(weatherLayer);
-            }
-
-            L.circle([st.lat, st.lon], {
-              radius: st.radius_deg * 90000,
-              color,
-              fillColor: color,
-              fillOpacity: 0.12 + st.intensity * 0.18,
-              weight: 1.5
-            }).addTo(weatherLayer);
-
-            L.marker([st.lat, st.lon], {
-              icon: L.divIcon({
-                className: 'text-labels',
-                html: `<span style="color:${color};font-weight:600;text-shadow:0 1px 3px #000">${glyph} ${st.name} (Cat ${st.category})</span>`
-              })
-            }).bindTooltip(`${st.kind_name} ${st.name} — Cat ${st.category} (Intensity ${Math.round(st.intensity * 100)}%)`).addTo(weatherLayer);
-          });
-        })
-        .catch(() => {});
-    }
-
-    function showInfoPanel(props) {
-      document.getElementById('info-title').innerText = props.name;
-      const body = document.getElementById('info-body');
-      
-      const isTribe = props.type === 'tribe';
-      
-      let html = `
-        <div class="info-row"><span class="info-label">Type:</span><span>${isTribe ? 'Nomadic Tribe' : props.type}</span></div>
-        <div class="info-row"><span class="info-label">Culture:</span><span>${props.culture}</span></div>
-        <div class="info-row"><span class="info-label">Population:</span><span>${props.population.toLocaleString()}</span></div>
-        <div class="info-row"><span class="info-label">Biome:</span><span>${props.biome}</span></div>
-      `;
-
-      if (isTribe) {
-        html += `
-          <div class="info-row"><span class="info-label">Behavior:</span><span>${props.aggressive ? 'Aggressive' : 'Peaceful'}</span></div>
-          <div class="info-row"><span class="info-label">Status:</span><span>${props.settling ? 'Settling' : 'Nomadic'}</span></div>
-        `;
-      } else {
-        html += `
-          <div class="info-row"><span class="info-label">Settled:</span><span>${props.settled}y ago</span></div>
-          
-          <div class="info-section">
-            <h4>Climate & Weather</h4>
-            <div class="info-row"><span class="info-label">Cloud Cover:</span><span>${Math.round((props.cloudCover || 0) * 100)}%</span></div>
-            <div class="info-row"><span class="info-label">Effective Sunlight:</span><span>${Math.round((props.sunlight || 0) * 100)}%</span></div>
-            <div class="info-row"><span class="info-label">Harvest Yield:</span><span>${Math.round((props.harvestYield || 1) * 100)}%</span></div>
-            ${props.drought > 0.05 ? `<div class="info-row"><span class="info-label">Active Drought:</span><span style="color:#f59e0b">${Math.round(props.drought * 100)}%</span></div>` : ''}
-          </div>
-
-          <div class="info-section">
-            <h4>Economics</h4>
-            <div class="info-row"><span class="info-label">Agriculture:</span><span>${props.agriculture?.toFixed(2) || '0.00'}</span></div>
-            <div class="info-row"><span class="info-label">Trade:</span><span>${props.trade?.toFixed(2) || '0.00'}</span></div>
-            <div class="info-row"><span class="info-label">Resources:</span><span>${props.resources?.toFixed(2) || '0.00'}</span></div>
-          </div>
-          
-          <div class="info-section">
-            <h4>History</h4>
-            <div class="info-list">
-              ${(props.history || []).map(h => `<div>• ${h}</div>`).join('')}
-            </div>
-          </div>
-
-          <div class="info-section">
-            <h4>Resources Inventory</h4>
-            <div class="info-list">
-              ${(props.reslist || []).map(r => `<div>• ${r}</div>`).join('')}
-            </div>
-          </div>
-        `;
-      }
-      body.innerHTML = html;
-      document.getElementById('info-panel').classList.add('visible');
-    }
-
-    // --- Event Listeners ---
-    document.getElementById('displayModeSelect').onchange = (e) => {
-      state.displayMode = e.target.value;
-      updateMap();
-    };
-
-    document.getElementById('borderSelect').onchange = (e) => {
-      state.displayModeBorders = e.target.value;
-      updateMap();
-    };
-
-    document.getElementById('vectorSelect').onchange = (e) => {
-      state.drawVectorMode = e.target.value;
-      updateMap();
-    };
-
-    document.getElementById('btn-rivers').onclick = (e) => {
-      state.drawRivers = !state.drawRivers;
-      e.target.closest('button').classList.toggle('active', state.drawRivers);
-      updateMap();
-    };
-
-    document.getElementById('btn-trade').onclick = (e) => {
-      state.drawTradeRoutes = !state.drawTradeRoutes;
-      e.target.closest('button').classList.toggle('active', state.drawTradeRoutes);
-      updateMap();
-    };
-
-    document.getElementById('btn-shadows').onclick = (e) => {
-      state.drawShadows = !state.drawShadows;
-      e.target.closest('button').classList.toggle('active', state.drawShadows);
-      updateMap();
-    };
-
-    document.getElementById('btn-aspect').onclick = (e) => {
-      state.drawAspectShadows = !state.drawAspectShadows;
-      e.target.closest('button').classList.toggle('active', state.drawAspectShadows);
-      updateMap();
-    };
-
-    document.getElementById('btn-tribes').onclick = (e) => {
-      state.drawTribes = !state.drawTribes;
-      e.target.closest('button').classList.toggle('active', state.drawTribes);
-      reloadGeoJSON();
-    };
-
-    document.getElementById('btn-storms').onclick = (e) => {
-      state.drawStorms = !state.drawStorms;
-      e.target.closest('button').classList.toggle('active', state.drawStorms);
-      reloadWeather();
-    };
-
-    document.getElementById('btn-tick-day').onclick = () => {
-      fetch('tick_day?days=2').then(() => updateMap());
-    };
-
-    document.getElementById('btn-watch-weather').onclick = () => {
-      state.isWatchingWeather = !state.isWatchingWeather;
-      const btn = document.getElementById('btn-watch-weather');
-      const txt = document.getElementById('weather-play-text');
-      if (state.isWatchingWeather) {
-        btn.classList.add('active');
-        txt.innerText = 'Stop';
-        state.weatherInterval = setInterval(() => {
-          fetch('tick_day?days=2').then(() => updateMap());
-        }, 1400);
-      } else {
-        btn.classList.remove('active');
-        txt.innerText = 'Watch';
-        clearInterval(state.weatherInterval);
-      }
-    };
-
-    document.getElementById('btn-tick-year').onclick = () => {
-      fetch('tick_year').then(() => { updateMap(); reloadLandmarks(); if (legendsDrawer.classList.contains('open')) loadLegendsTab(); });
-    };
-
-    document.getElementById('btn-tick-century').onclick = () => {
-      fetch('tick_century').then(() => { updateMap(); reloadLandmarks(); if (legendsDrawer.classList.contains('open')) loadLegendsTab(); });
-    };
-
-    document.getElementById('btn-play-pause').onclick = () => {
-      state.isSimulating = !state.isSimulating;
-      const btn = document.getElementById('btn-play-pause');
-      const icon = document.getElementById('play-icon');
-      const text = document.getElementById('play-text');
-      
-      if (state.isSimulating) {
-        btn.classList.add('active');
-        icon.setAttribute('data-lucide', 'pause');
-        text.innerText = 'Pause Simulation';
-        state.simInterval = setInterval(() => {
-          fetch('tick_century').then(() => updateMap());
-        }, 3000);
-      } else {
-        btn.classList.remove('active');
-        icon.setAttribute('data-lucide', 'play');
-        text.innerText = 'Play Simulation';
-        clearInterval(state.simInterval);
-      }
-      lucide.createIcons();
-    };
-
-    document.getElementById('timeOfDayRange').oninput = (e) => {
-      const val = parseFloat(e.target.value);
-      state.timeOfDay = val;
-      const hours = Math.floor(val);
-      const minutes = Math.floor((val % 1) * 60).toString().padStart(2, '0');
-      document.getElementById('timeOfDayLabel').innerText = `${hours}:${minutes}`;
-    };
-
-    document.getElementById('timeOfDayRange').onchange = (e) => {
-      fetch(`set_hour_of_day/${e.target.value}`).then(() => updateMap());
-    };
-
-    document.getElementById('btn-close-info').onclick = () => {
-      document.getElementById('info-panel').classList.remove('visible');
-    };
-
-    map.on('moveend', reloadGeoJSON);
-    map.on('click', () => {
-      document.getElementById('info-panel').classList.remove('visible');
-    });
-
-    // Keyboard Shortcuts
-    window.onkeydown = (e) => {
-      const k = e.key.toLowerCase();
-      if (k === 'd') {
-        state.displayMode = (parseInt(state.displayMode) + 1) % displayModeNames.length;
-        document.getElementById('displayModeSelect').value = state.displayMode;
-        updateMap();
-      } else if (k === 'b') {
-        state.displayModeBorders = (parseInt(state.displayModeBorders) + 1) % displayModeBordersNames.length;
-        document.getElementById('borderSelect').value = state.displayModeBorders;
-        updateMap();
-      } else if (k === 'w') {
-        state.drawVectorMode = (parseInt(state.drawVectorMode) + 1) % drawVectorModeNames.length;
-        document.getElementById('vectorSelect').value = state.drawVectorMode;
-        updateMap();
-      } else if (k === 'r') document.getElementById('btn-rivers').click();
-      else if (k === 't') document.getElementById('btn-trade').click();
-      else if (k === 's') document.getElementById('btn-shadows').click();
-      else if (k === 'a') document.getElementById('btn-aspect').click();
-      else if (k === 'l') toggleLegendsDrawer();
-    }
-
-    // --- Landmarks & Legends Map Overlay (Wonders, Ruins, Mythic Beasts, Plagues) ---
-    let showLandmarks = true;
-    const landmarksLayer = L.layerGroup().addTo(map);
-    const btnLandmarks = document.getElementById('btn-landmarks');
-    if (btnLandmarks) {
-      btnLandmarks.onclick = () => {
-        showLandmarks = !showLandmarks;
-        btnLandmarks.classList.toggle('active', showLandmarks);
-        if (showLandmarks) { landmarksLayer.addTo(map); reloadLandmarks(); }
-        else map.removeLayer(landmarksLayer);
-      };
-    }
-
-    async function reloadLandmarks() {
-      if (!showLandmarks) return;
-      try {
-        const data = await fetch('api/world_events').then(r => r.json());
-        landmarksLayer.clearLayers();
-        const styleMap = {
-          wonder: { color: '#facc15', fill: '#eab308', glyph: '★', label: 'Wonder' },
-          ruin:   { color: '#cbd5e1', fill: '#64748b', glyph: '🏛', label: 'Ruin' },
-          mythic: { color: '#f87171', fill: '#dc2626', glyph: '🐉', label: 'Mythic' },
-          plague: { color: '#a3e635', fill: '#65a30d', glyph: '☣', label: 'Plague' }
-        };
-        (data.landmarks || []).forEach(lm => {
-          if (typeof lm.lat !== 'number' || typeof lm.lon !== 'number' || (lm.lat === 0 && lm.lon === 0)) return;
-          const st = styleMap[lm.kind] || styleMap.ruin;
-          const opacity = lm.active ? 0.92 : 0.45;
-          const m = L.circleMarker([lm.lat, lm.lon], {
-            radius: lm.kind === 'wonder' ? 7 : 6,
-            color: st.color, fillColor: st.fill, fillOpacity: opacity, weight: 2
-          });
-          m.bindPopup(`<div><strong>${st.glyph} ${escHtml(lm.name)}</strong><br/><span style="font-size:0.8em;color:#475569;">${escHtml(lm.subtitle)}</span></div>`);
-          m.addTo(landmarksLayer);
-        });
-      } catch (e) { /* non-fatal overlay refresh */ }
-    }
-
-    // --- Character Biography Modal ---
-    const bioBackdrop = document.getElementById('bio-modal-backdrop');
-    const bioTitle = document.getElementById('bio-modal-title');
-    const bioBody = document.getElementById('bio-modal-body');
-    document.getElementById('btn-close-bio').onclick = () => bioBackdrop.classList.remove('open');
-    bioBackdrop.onclick = (e) => { if (e.target === bioBackdrop) bioBackdrop.classList.remove('open'); };
-
-    async function openPersonBio(id) {
-      if (!id) return;
-      bioBackdrop.classList.add('open');
-      bioTitle.textContent = 'Loading Biography...';
-      bioBody.innerHTML = '<div class="ld-meta">Fetching archived life record...</div>';
-      try {
-        const b = await fetch(`api/people/${id}`).then(r => r.json());
-        const p = b.person || {};
-        bioTitle.textContent = `${p.title ? p.title + ' ' : ''}${p.full_name || 'Unknown'}${p.alive ? '' : ' †'}`;
-        const linkOf = (rel) => rel ? `<span class="ld-link" onclick="openPersonBio(${rel.id})">${escHtml(rel.full_name)}</span>` : '—';
-        const kids = (b.children || []).map(c => linkOf(c)).join(', ') || 'None';
-        bioBody.innerHTML = `
-          <div class="ld-card">
-            <div>
-              ${p.archetype ? `<span class="ld-badge epic">${escHtml(p.archetype)}</span>` : ''}
-              ${p.education ? `<span class="ld-badge">${escHtml(p.education)}</span>` : ''}
-              ${p.court_role ? `<span class="ld-badge">${escHtml(p.court_role)} · ${escHtml(p.court_entity||'')}</span>` : ''}
-              ${p.arcane_school ? `<span class="ld-badge">${escHtml(p.arcane_school)}</span>` : ''}
-            </div>
-            <div class="ld-meta" style="margin-top:6px;">
-              ${escHtml(p.culture_name || 'Unknown Culture')} · Born Yr ${p.birth_year} · Age ${p.age} · ${p.alive ? 'Living' : ('Died Yr ' + p.death_year + ' (' + escHtml(p.cause_of_death || 'natural causes') + ')')}
-            </div>
-            <div class="ld-meta">Karma ${(p.karma||0).toFixed(2)} · Renown ${(p.popularity||0).toFixed(2)} · Stress ${Math.round(p.stress||0)}</div>
-            <div class="ld-section-lbl">Family Lineage</div>
-            <div class="ld-meta" style="color:#cbd5e1;">
-              <strong>Father:</strong> ${linkOf(b.father)} · <strong>Mother:</strong> ${linkOf(b.mother)}<br/>
-              <strong>Spouse:</strong> ${linkOf(b.spouse)}<br/>
-              <strong>Children:</strong> ${kids}
-            </div>
-            ${(p.upbringing_notes && p.upbringing_notes.length) ? `<div class="ld-section-lbl">Formative Upbringing</div><div class="ld-meta" style="color:#cbd5e1;">${p.upbringing_notes.map(n => '• ' + escHtml(n)).join('<br/>')}</div>` : ''}
-            ${(p.vows && p.vows.length) ? `<div class="ld-section-lbl">Sworn Vows</div><div class="ld-meta" style="color:#cbd5e1;">${p.vows.map(v => '• ' + escHtml(v.description)).join('<br/>')}</div>` : ''}
-            ${(p.artifacts && p.artifacts.length) ? `<div class="ld-section-lbl">Heirlooms</div><div class="ld-meta" style="color:#cbd5e1;">${escHtml(p.artifacts.join(', '))}</div>` : ''}
-          </div>
-          <div class="ld-section-lbl">Life Chronicle (${(b.events||[]).length} events)</div>
-          ${(b.events || []).length ? (b.events || []).slice(-18).map(ev => `
-            <div class="ld-card" style="padding:8px 10px;">
-              <div class="ld-meta"><strong>Year ${ev.year}</strong> · <span class="ld-badge">${escHtml(ev.type)}</span></div>
-              <div class="ld-meta" style="color:#e2e8f0; margin-top:2px;">${escHtml(ev.message)}</div>
-            </div>`).join('') : '<div class="ld-meta">No individual events archived.</div>'}
-        `;
-      } catch (err) {
-        bioBody.innerHTML = `<div class="ld-card">Could not load biography: ${escHtml(err.message)}</div>`;
-      }
-    }
-
-    // --- Legends & World Atlas Drawer ---
-    const legendsDrawer = document.getElementById('legends-drawer');
-    const ldBody = document.getElementById('ld-body');
-    const ldSub = document.getElementById('ld-subfilters');
-    let legendsTab = 'stories';
-    let legendsSubFilter = 'all';
-    let focusMarker = null;
-
-    function escHtml(s) {
-      if (s === null || s === undefined) return '';
-      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    }
-
-    function flyToLocation(lat, lon, label) {
-      if (typeof lat !== 'number' || typeof lon !== 'number' || (lat === 0 && lon === 0)) return;
-      map.flyTo([lat, lon], Math.max(map.getZoom(), 4), { duration: 0.9 });
-      if (focusMarker) map.removeLayer(focusMarker);
-      focusMarker = L.circleMarker([lat, lon], {
-        radius: 10, color: '#facc15', fillColor: '#f59e0b', fillOpacity: 0.35, weight: 2.5
-      }).addTo(map).bindPopup(`<strong>${escHtml(label)}</strong>`).openPopup();
-    }
-
-    function toggleLegendsDrawer(forceOpen) {
-      const open = forceOpen === undefined ? !legendsDrawer.classList.contains('open') : forceOpen;
-      legendsDrawer.classList.toggle('open', open);
-      if (open) loadLegendsTab();
-    }
-
-    document.getElementById('btn-legends').onclick = () => toggleLegendsDrawer();
-    document.getElementById('btn-close-legends').onclick = () => toggleLegendsDrawer(false);
-    document.getElementById('btn-refresh-legends').onclick = () => loadLegendsTab();
-
-    document.querySelectorAll('#ld-tabs .ld-tab').forEach(btn => {
-      btn.onclick = () => {
-        document.querySelectorAll('#ld-tabs .ld-tab').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        legendsTab = btn.dataset.tab;
-        legendsSubFilter = 'all';
-        loadLegendsTab();
-      };
-    });
-
-    function renderSubFilters(pills) {
-      ldSub.innerHTML = '';
-      if (!pills || !pills.length) return;
-      pills.forEach(p => {
-        const b = document.createElement('button');
-        b.className = 'ld-pill' + (legendsSubFilter === p.id ? ' active' : '');
-        b.textContent = p.label;
-        b.onclick = () => { legendsSubFilter = p.id; loadLegendsTab(); };
-        ldSub.appendChild(b);
-      });
-    }
-
-    async function loadLegendsTab() {
-      ldBody.innerHTML = '<div class="ld-meta">Loading chronicle data...</div>';
-      try {
-        if (legendsTab === 'stories') {
-          renderSubFilters([
-            {id:'all', label:'All Sagas'}, {id:'tragic', label:'Heartbreaking'},
-            {id:'triumphant', label:'Triumphant'}, {id:'heartwarming', label:'Heartwarming'},
-            {id:'epic', label:'Epic'}
-          ]);
-          const data = await fetch(`api/stories?tone=${encodeURIComponent(legendsSubFilter)}&limit=30`).then(r => r.json());
-          const list = data.stories || [];
-          if (!list.length) {
-            ldBody.innerHTML = '<div class="ld-card">No sagas recorded yet. Click <strong>+Century</strong> or <strong>+Year</strong> to let history unfold!</div>';
-            return;
-          }
-          ldBody.innerHTML = list.map(s => `
-            <div class="ld-card">
-              <div class="ld-card-head">
-                <div>
-                  <span class="ld-badge ${escHtml(s.tone)}">${escHtml(s.tone)}</span>
-                  <span class="ld-badge">${escHtml(s.kind)}</span>
-                  <div class="ld-title" style="margin-top:4px;">${escHtml(s.title)}</div>
-                  <div class="ld-meta">Years ${s.start_year}–${s.end_year}${s.culture_name ? ' · ' + escHtml(s.culture_name) : ''}</div>
-                </div>
-                <button class="ld-fly" onclick="flyToLocation(${s.lat}, ${s.lon}, '${escHtml(s.title)}')">Locate</button>
-              </div>
-              <div class="ld-prose">${escHtml(s.prose)}</div>
-              ${(s.protagonists && s.protagonists.length) ? `<div class="ld-meta"><strong>Cast:</strong> ${escHtml(s.protagonists.slice(0,5).join(', '))}</div>` : ''}
-            </div>
-          `).join('');
-        } else if (legendsTab === 'houses') {
-          renderSubFilters([
-            {id:'all', label:'Dynastic Houses'}, {id:'feuds', label:'Blood Feuds'}
-          ]);
-          const data = await fetch('api/houses').then(r => r.json());
-          if (legendsSubFilter === 'feuds') {
-            const feuds = data.feuds || [];
-            ldBody.innerHTML = feuds.length ? feuds.map(f => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(f.name)} <span class="ld-badge ${f.active ? 'tragic' : 'heartwarming'}">${f.active ? 'Raging' : 'Reconciled'}</span></div>
-                <div class="ld-meta">Years ${f.start_year}–${f.end_year || 'present'} · ${f.casualties} fallen</div>
-                <div class="ld-meta" style="color:#cbd5e1; margin-top:4px;"><strong>Spark:</strong> ${escHtml(f.cause)}</div>
-                ${f.resolution ? `<div class="ld-meta" style="color:#86efac; margin-top:4px;"><strong>Resolution:</strong> ${escHtml(f.resolution)}</div>` : ''}
-              </div>`).join('') : '<div class="ld-meta">No blood feuds between houses yet.</div>';
-          } else {
-            const houses = data.houses || [];
-            ldBody.innerHTML = houses.length ? houses.map(h => `
-              <div class="ld-card">
-                <div class="ld-card-head">
-                  <div>
-                    <div class="ld-title">${escHtml(h.name)} <span class="ld-badge epic">Renown ${Math.round(h.renown||0)}</span></div>
-                    <div class="ld-meta">${escHtml(h.culture_name)}${h.seat_city_name ? ' · Seat: ' + escHtml(h.seat_city_name) : ''} · Founded Yr ${h.founded_year}</div>
-                  </div>
-                  <button class="ld-fly" onclick="flyToLocation(${h.lat}, ${h.lon}, '${escHtml(h.name)}')">Locate</button>
-                </div>
-                <div class="ld-crest-row">
-                  <img src="api/houses/${h.id}/crest.svg" alt="${escHtml(h.name)} Coat of Arms" />
-                  <div>
-                    <div style="font-style:italic; color:#fcd34d; margin-bottom:4px;">“${escHtml(h.motto)}”</div>
-                    <div class="ld-meta">Founder: <span class="ld-link" onclick="openPersonBio(${h.founder_id})">${escHtml(h.founder_name)}</span></div>
-                    <div class="ld-meta">Members: ${h.living_count} living / ${h.total_members} across history · Charge: ${escHtml((h.heraldry||{}).charge_label||'')}</div>
-                    ${(h.heirlooms && h.heirlooms.length) ? `<div class="ld-meta" style="color:#cbd5e1;"><strong>Heirlooms:</strong> ${escHtml(h.heirlooms.join(', '))}</div>` : ''}
-                  </div>
-                </div>
-              </div>`).join('') : '<div class="ld-meta">No great dynastic houses established yet. Tick a century to see noble lineages emerge!</div>';
-          }
-        } else if (legendsTab === 'folklore') {
-          renderSubFilters([
-            {id:'all', label:'Creation Myths'}, {id:'ballads', label:'Folk Ballads'}, {id:'prophecies', label:'Prophecies'}
-          ]);
-          const data = await fetch('api/folklore').then(r => r.json());
-          if (legendsSubFilter === 'ballads') {
-            const list = data.ballads || [];
-            ldBody.innerHTML = list.length ? list.slice().reverse().map(b => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(b.title)} <span class="ld-badge ${escHtml(b.tone)}">${escHtml(b.tone)}</span></div>
-                <div class="ld-meta">Year ${b.year} · Composed by ${escHtml(b.bard_name)} · Sung over ${escHtml(b.sung_over)}</div>
-                <div class="ld-verse">${(b.verses||[]).map(v => escHtml(v)).join('<br/>')}</div>
-              </div>`).join('') : '<div class="ld-meta">No folk ballads composed yet.</div>';
-          } else if (legendsSubFilter === 'prophecies') {
-            const list = data.prophecies || [];
-            ldBody.innerHTML = list.length ? list.slice().reverse().map(p => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(p.title)} <span class="ld-badge ${p.fulfilled ? 'triumphant' : 'epic'}">${p.fulfilled ? 'Fulfilled Yr ' + p.fulfilled_year : 'Standing'}</span></div>
-                <div class="ld-meta">Spoken Year ${p.spoken_year} by <span class="ld-link" onclick="openPersonBio(${p.prophet_id})">${escHtml(p.prophet_name)}</span> (${escHtml(p.culture_name)})</div>
-                <div class="ld-verse">“${escHtml(p.text)}”</div>
-                ${p.fulfilled_text || p.fulfillment_text ? `<div class="ld-meta" style="color:#86efac;"><strong>Fulfillment:</strong> ${escHtml(p.fulfillment_text)}</div>` : ''}
-              </div>`).join('') : '<div class="ld-meta">No prophecies spoken yet.</div>';
-          } else {
-            const list = data.creation_myths || [];
-            ldBody.innerHTML = list.length ? list.map(cm => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(cm.title)} <span class="ld-badge">${escHtml(cm.culture_name)}</span><span class="ld-badge epic">${escHtml(cm.origin_element)}</span></div>
-                <div class="ld-meta">Totem: ${escHtml(cm.totem_creature)}</div>
-                <div class="ld-prose">${escHtml(cm.text)}</div>
-              </div>`).join('') : '<div class="ld-meta">No creation myths recorded yet.</div>';
-          }
-        } else if (legendsTab === 'world') {
-          renderSubFilters([
-            {id:'all', label:'Ancient Ruins'}, {id:'expeditions', label:'Expeditions'},
-            {id:'plagues', label:'Plagues & Cures'}, {id:'festivals', label:'Festivals'}
-          ]);
-          const data = await fetch('api/world_events').then(r => r.json());
-          if (legendsSubFilter === 'expeditions') {
-            const list = data.expeditions || [];
-            ldBody.innerHTML = list.length ? list.slice().reverse().map(ex => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(ex.name)} <span class="ld-badge ${ex.outcome==='Cursed Awakening'?'tragic':'triumphant'}">${escHtml(ex.outcome)}</span></div>
-                <div class="ld-meta">Year ${ex.start_year} · Led by <span class="ld-link" onclick="openPersonBio(${ex.leader_id})">${escHtml(ex.leader_name)}</span> of ${escHtml(ex.sponsor_city)}</div>
-                <div class="ld-prose">${escHtml(ex.summary)}</div>
-              </div>`).join('') : '<div class="ld-meta">No ruin expeditions launched yet.</div>';
-          } else if (legendsSubFilter === 'plagues') {
-            const list = data.plagues || [];
-            ldBody.innerHTML = list.length ? list.slice().reverse().map(pl => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(pl.name)} <span class="ld-badge ${pl.active?'tragic':(pl.cured?'triumphant':'epic')}">${pl.active ? 'Active' : (pl.cured ? 'Cured Yr ' + pl.end_year : 'Subsided Yr ' + pl.end_year)}</span></div>
-                <div class="ld-meta">${escHtml(pl.strain)} · Origin: ${escHtml(pl.origin_city_name)} (Yr ${pl.start_year}) · ${pl.total_deaths} fallen · Spread to ${(pl.infected_city_names||[]).join(', ')}</div>
-                ${pl.cured ? `<div class="ld-meta" style="color:#86efac; margin-top:4px;"><strong>Cure:</strong> <span class="ld-link" onclick="openPersonBio(${pl.cured_by_id})">${escHtml(pl.cured_by_name)}</span> synthesized ${escHtml(pl.remedy_used)}.</div>` : ''}
-                ${(pl.notables_lost && pl.notables_lost.length) ? `<div class="ld-meta" style="color:#fca5a5;"><strong>Notables Lost:</strong> ${escHtml(pl.notables_lost.join(', '))}</div>` : ''}
-              </div>`).join('') : '<div class="ld-meta">No epidemics recorded in the annals yet.</div>';
-          } else if (legendsSubFilter === 'festivals') {
-            const list = data.festivals || [];
-            ldBody.innerHTML = list.length ? list.slice().reverse().map(fe => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(fe.name)} <span class="ld-badge heartwarming">${escHtml(fe.kind)}</span></div>
-                <div class="ld-meta">Year ${fe.year} · ${escHtml(fe.host_city_name)} (${escHtml(fe.culture_name)}) · Honoree: <span class="ld-link" onclick="openPersonBio(${fe.champion_id})">${escHtml(fe.champion_name)}</span></div>
-                <div class="ld-prose">${escHtml(fe.highlight)}</div>
-                <div class="ld-meta"><strong>Menu:</strong> ${escHtml(fe.featured_dish)} &amp; ${escHtml(fe.featured_drink)}</div>
-              </div>`).join('') : '<div class="ld-meta">No grand festivals hosted yet.</div>';
-          } else {
-            const list = data.ruins || [];
-            ldBody.innerHTML = list.length ? list.map(ru => `
-              <div class="ld-card">
-                <div class="ld-card-head">
-                  <div>
-                    <div class="ld-title">${escHtml(ru.name)} <span class="ld-badge ${ru.explored?'triumphant':'epic'}">${ru.explored ? 'Explored Yr ' + ru.explored_year : 'Unexplored'}</span><span class="ld-badge">${escHtml(ru.age_kind)}</span></div>
-                    <div class="ld-meta">${escHtml(ru.arch_style)}</div>
-                  </div>
-                  <button class="ld-fly" onclick="flyToLocation(${ru.lat}, ${ru.lon}, '${escHtml(ru.name)}')">Locate</button>
-                </div>
-                <div class="ld-prose">${escHtml(ru.lore)}</div>
-                ${ru.discovery_summary ? `<div class="ld-meta" style="color:#86efac;"><strong>Discovery:</strong> ${escHtml(ru.discovery_summary)}</div>` : ''}
-              </div>`).join('') : '<div class="ld-meta">No ruins charted yet.</div>';
-          }
-        } else if (legendsTab === 'cultures') {
-          renderSubFilters([]);
-          const list = await fetch('api/cultures').then(r => r.json());
-          ldBody.innerHTML = (list || []).map(c => {
-            const arch = c.architecture || {};
-            const att = c.attire || {};
-            const cui = c.cuisine || {};
-            const dyes = [att.primary_dye, att.accent_dye, att.noble_dye].filter(d => d && d.name);
-            const dishes = (cui.dishes || []).slice(0, 4);
-            const drinks = (cui.signature_drinks || []).slice(0, 2);
-            return `
-            <div class="ld-card">
-              <div class="ld-card-head">
-                <div>
-                  <div class="ld-title">${escHtml(c.name)} <span class="ld-badge">${escHtml(arch.climate || c.type)}</span>${c.arcane_school ? `<span class="ld-badge">${escHtml(c.arcane_school)}</span>` : ''}</div>
-                  <div class="ld-meta">Prestige ${Math.round(c.prestige || 0)}${c.golden_age_years > 0 ? ' · Golden Age!' : ''} · ${(c.skills||[]).slice(0,5).join(', ')}</div>
-                </div>
-                <button class="ld-fly" onclick="flyToLocation(${c.origin_lat}, ${c.origin_lon}, '${escHtml(c.name)}')">Locate</button>
-              </div>
-              <div class="ld-arch-row">
-                <img src="api/cultures/${c.id}/arch.svg" alt="${escHtml(c.name)} vernacular facade" />
-                <div class="ld-meta" style="color:#cbd5e1;">${escHtml(c.arch_description || '')}</div>
-              </div>
-              ${(c.ethos && c.ethos.length) ? `<div class="ld-section-lbl">Traditions</div><div>${c.ethos.map(e => `<span class="ld-badge">${escHtml(e.name)}</span>`).join('')}</div>` : ''}
-              ${att.everyday_dress ? `
-                <div class="ld-section-lbl">Clothing &amp; Natural Dyes</div>
-                <div class="ld-meta" style="color:#cbd5e1;"><strong>Everyday:</strong> ${escHtml(att.everyday_dress)}</div>
-                <div class="ld-meta" style="color:#cbd5e1;"><strong>Nobility:</strong> ${escHtml(att.noble_regalia)}</div>
-                <div style="margin-top:4px;">${dyes.map(d => `<span class="ld-swatch"><span class="ld-dot" style="background:${escHtml(d.hex)}"></span>${escHtml(d.name)}${d.source_species ? ' ('+escHtml(d.source_species)+')' : ''}</span>`).join('')}</div>
-              ` : ''}
-              ${dishes.length ? `
-                <div class="ld-section-lbl">Cuisine &amp; Beverages</div>
-                <div class="ld-meta" style="color:#cbd5e1;">${dishes.map(d => `• <strong>${escHtml(d.name)}</strong> (${escHtml(d.role)})`).join('<br/>')}</div>
-                ${drinks.length ? `<div class="ld-meta" style="margin-top:4px;"><strong>Drinks:</strong> ${drinks.map(d => escHtml(d.name)).join(', ')}</div>` : ''}
-              ` : ''}
-              ${(c.specialties && c.specialties.length) ? `<div class="ld-section-lbl">Appellation Exports</div><div class="ld-meta">${c.specialties.map(s => escHtml(s.name)).join(' · ')}</div>` : ''}
-            </div>`;
-          }).join('');
-        } else if (legendsTab === 'ecology') {
-          renderSubFilters([
-            {id:'all', label:'All Life'}, {id:'flora', label:'Plants'},
-            {id:'fauna', label:'Animals'}, {id:'funga', label:'Mushrooms & Fungi'}
-          ]);
-          const list = await fetch(`api/ecology?kingdom=${encodeURIComponent(legendsSubFilter)}`).then(r => r.json());
-          ldBody.innerHTML = (list || []).slice(0, 80).map(sp => `
-            <div class="ld-card">
-              <div class="ld-card-head">
-                <div>
-                  <div class="ld-title">${escHtml(sp.name)} <span class="ld-badge">${escHtml(sp.kingdom)}</span><span class="ld-badge">${escHtml(sp.family)}</span></div>
-                  <div class="ld-meta">${escHtml(sp.ecosphere)} · ${sp.habitat_count} regions${sp.domesticable ? ' · Domesticable' : ''}${sp.flavor_profile ? ' · Taste: ' + escHtml(sp.flavor_profile) : ''}</div>
-                </div>
-                <button class="ld-fly" onclick="flyToLocation(${sp.origin_lat}, ${sp.origin_lon}, '${escHtml(sp.name)}')">Habitat</button>
-              </div>
-              <div>${(sp.traits || []).map(t => `<span class="ld-badge">${escHtml(t)}</span>`).join('')}
-              ${sp.dye_color ? `<span class="ld-swatch"><span class="ld-dot" style="background:${escHtml(sp.dye_hex)}"></span>${escHtml(sp.dye_color)}</span>` : ''}</div>
-              ${sp.material_name ? `<div class="ld-meta" style="margin-top:4px;"><strong>Material:</strong> ${escHtml(sp.material_name)}</div>` : ''}
-            </div>
-          `).join('');
-        } else if (legendsTab === 'people') {
-          renderSubFilters([]);
-          const bundle = await fetch('api/chronicle').then(r => r.json());
-          const renderPerson = (p, roleClass) => `
-            <div class="ld-card">
-              <div class="ld-card-head">
-                <div>
-                  <span class="ld-badge ${roleClass}">${escHtml(p.archetype || (roleClass === 'triumphant' ? 'Hero' : 'Villain'))}</span>
-                  ${p.education ? `<span class="ld-badge">${escHtml(p.education)}</span>` : ''}
-                  ${p.court_role ? `<span class="ld-badge">${escHtml(p.court_role)} · ${escHtml(p.court_entity||'')}</span>` : ''}
-                  ${p.arcane_school ? `<span class="ld-badge">${escHtml(p.arcane_school)}</span>` : ''}
-                  <div class="ld-title" style="margin-top:3px;"><span class="ld-link" onclick="openPersonBio(${p.id})">${escHtml(p.title ? p.title + ' ' : '')}${escHtml(p.full_name)}</span> ${p.alive ? '' : '†'}</div>
-                  <div class="ld-meta">${escHtml(p.culture_name || '')} · Age ${p.age} · Karma ${(p.karma||0).toFixed(2)} · Renown ${(p.popularity||0).toFixed(2)} · Stress ${Math.round(p.stress||0)}</div>
-                </div>
-              </div>
-              ${p.cause_of_death ? `<div class="ld-meta"><strong>Fate:</strong> ${escHtml(p.cause_of_death)} (Year ${p.death_year})</div>` : ''}
-              ${(p.upbringing_notes && p.upbringing_notes.length) ? `<div class="ld-meta" style="color:#cbd5e1;"><strong>Upbringing:</strong> ${escHtml(p.upbringing_notes.join('; '))}</div>` : ''}
-              ${(p.vows && p.vows.length) ? `<div class="ld-meta"><strong>Vows:</strong> ${p.vows.map(v => escHtml(v.description)).join('; ')}</div>` : ''}
-              ${(p.artifacts && p.artifacts.length) ? `<div class="ld-meta"><strong>Heirlooms:</strong> ${escHtml(p.artifacts.join(', '))}</div>` : ''}
-            </div>`;
-          const heroes = (bundle.heroes || []).map(p => renderPerson(p, 'triumphant')).join('');
-          const villains = (bundle.villains || []).map(p => renderPerson(p, 'tragic')).join('');
-          ldBody.innerHTML = `<div class="ld-section-lbl">Celebrated Heroes</div>${heroes || '<div class="ld-meta">No celebrated heroes yet.</div>'}
-            <div class="ld-section-lbl">Infamous Villains &amp; Fallen</div>${villains || '<div class="ld-meta">No infamous villains yet.</div>'}`;
-        } else if (legendsTab === 'intrigue') {
-          renderSubFilters([
-            {id:'all', label:'Courts & Councils'}, {id:'schemes', label:'Conspiracies'},
-            {id:'secrets', label:'Secrets & Hooks'}, {id:'rumors', label:'Rumors'}
-          ]);
-          const data = await fetch('api/intrigue').then(r => r.json());
-          if (legendsSubFilter === 'all') {
-            const courts = data.courts || [];
-            ldBody.innerHTML = courts.length ? courts.map(ct => `
-              <div class="ld-card">
-                <div class="ld-card-head">
-                  <div>
-                    <div class="ld-title">${escHtml(ct.entity_name)} <span class="ld-badge">${escHtml(ct.kind)}</span></div>
-                    <div class="ld-meta">Ruler: <strong>${escHtml(ct.ruler_name || 'Vacant')}</strong></div>
-                  </div>
-                  <button class="ld-fly" onclick="flyToLocation(${ct.lat}, ${ct.lon}, '${escHtml(ct.entity_name)}')">Locate</button>
-                </div>
-                ${(ct.members || []).map(cm => `
-                  <div class="ld-meta" style="color:#cbd5e1; margin-top:3px;">• <strong>${escHtml(cm.title)}</strong>: ${escHtml(cm.person_name)} <span class="ld-badge ${cm.agenda==='Benevolent'?'triumphant':(cm.agenda==='Conspiring'||cm.agenda==='Corrupting'?'tragic':'')}">${escHtml(cm.agenda)}</span></div>
-                `).join('')}
-              </div>`).join('') : '<div class="ld-meta">No royal courts or tribal councils active yet.</div>';
-          } else if (legendsSubFilter === 'schemes') {
-            const list = data.schemes || [];
-            ldBody.innerHTML = list.length ? list.map(sc => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(sc.kind)}: ${escHtml(sc.leader_name)} → ${escHtml(sc.target_name)} <span class="ld-badge ${sc.status==='Foiled'?'triumphant':(sc.status==='Succeeded'?'tragic':'epic')}">${escHtml(sc.status)}</span></div>
-                <div class="ld-meta">Motive: ${escHtml(sc.motive)} · Years ${sc.start_year}–${sc.end_year || 'ongoing'} · Progress ${Math.round(sc.progress||0)}%</div>
-                ${(sc.co_names && sc.co_names.length) ? `<div class="ld-meta"><strong>Co-conspirators:</strong> ${escHtml(sc.co_names.join(', '))}</div>` : ''}
-                ${sc.outcome ? `<div class="ld-meta" style="color:#cbd5e1; margin-top:3px;">${escHtml(sc.outcome)}</div>` : ''}
-              </div>`).join('') : '<div class="ld-meta">No conspiracies plotted yet.</div>';
-          } else if (legendsSubFilter === 'secrets') {
-            const secs = data.secrets || [];
-            const hooks = data.hooks || [];
-            ldBody.innerHTML = `<div class="ld-section-lbl">Secrets</div>` + (secs.length ? secs.map(s => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(s.subject_name)} <span class="ld-badge ${s.exposed?'tragic':'epic'}">${s.exposed ? 'Exposed Yr ' + s.exposed_year : 'Hidden'}</span><span class="ld-badge">${escHtml(s.kind)}</span></div>
-                <div class="ld-meta" style="color:#cbd5e1;">${escHtml(s.summary)}</div>
-              </div>`).join('') : '<div class="ld-meta">No secrets recorded yet.</div>') +
-              `<div class="ld-section-lbl">Blackmail Hooks</div>` + (hooks.length ? hooks.map(h => `
-              <div class="ld-card"><div class="ld-meta" style="color:#cbd5e1;"><strong>${escHtml(h.holder_name)}</strong> held leverage over <strong>${escHtml(h.target_name)}</strong> (Year ${h.year}) — ${escHtml(h.outcome || 'Active')}</div></div>`).join('') : '<div class="ld-meta">No hooks used yet.</div>');
-          } else if (legendsSubFilter === 'rumors') {
-            const rums = data.rumors || [];
-            ldBody.innerHTML = rums.length ? rums.map(r => `
-              <div class="ld-card">
-                <div class="ld-title">${escHtml(r.target_name)} <span class="ld-badge ${r.is_true?'epic':'tragic'}">${r.is_true ? 'True Leak' : 'Fabricated Slander'}</span></div>
-                <div class="ld-meta" style="color:#cbd5e1;">${escHtml(r.text)}</div>
-                <div class="ld-meta">Year ${r.year} · Reached ${(r.reached_city_ids||[]).length} cities${r.outcome ? ' · ' + escHtml(r.outcome) : ''}</div>
-              </div>`).join('') : '<div class="ld-meta">No rumors circulating yet.</div>';
-          }
-        } else if (legendsTab === 'wars') {
-          renderSubFilters([]);
-          const [wars, arts] = await Promise.all([
-            fetch('api/wars').then(r => r.json()),
-            fetch('api/artifacts').then(r => r.json())
-          ]);
-          const warsHtml = (wars || []).map(w => `
-            <div class="ld-card">
-              <div class="ld-title">${escHtml(w.name)} <span class="ld-badge ${w.active ? 'tragic' : 'epic'}">${w.active ? 'Ongoing' : 'Concluded'}</span></div>
-              <div class="ld-meta">${escHtml(w.attacker_name)} vs. ${escHtml(w.defender_name)} · Casus Belli: ${escHtml(w.casus_belli)} · Years ${w.start_year}–${w.end_year || 'present'} · ${w.total_casualties} fallen</div>
-              ${(w.battles || []).slice(0,3).map(b => `<div class="ld-meta" style="color:#cbd5e1; margin-top:4px;">⚔ <strong>${escHtml(b.name)}</strong> (Yr ${b.year}): ${escHtml(b.highlight || (b.winner_name + ' prevailed'))}</div>`).join('')}
-              ${w.treaty_name ? `<div class="ld-meta" style="margin-top:4px;"><strong>Treaty:</strong> ${escHtml(w.treaty_name)} (${escHtml(w.outcome)})</div>` : ''}
-            </div>`).join('');
-          const artsHtml = (arts || []).map(a => `
-            <div class="ld-card">
-              <div class="ld-title">${escHtml(a.name)} <span class="ld-badge">${escHtml(a.kind || 'Relic')}</span>${a.curse_level > 0 ? '<span class="ld-badge tragic">Cursed</span>' : ''}</div>
-              <div class="ld-meta">Crafted in Year ${a.year_created} by ${escHtml(a.creator_name || 'Unknown')} (${escHtml(a.material || '')})</div>
-              ${a.engraving_text ? `<div class="ld-meta" style="color:#cbd5e1; margin-top:4px;"><em>Engraving:</em> ${escHtml(a.engraving_text)}</div>` : ''}
-              ${(a.owner_history && a.owner_history.length) ? `<div class="ld-meta" style="margin-top:4px;"><strong>Provenance:</strong> ${a.owner_history.map(o => `${escHtml(o.owner_name)} (${escHtml(o.how)}, Yr ${o.year})`).join(' → ')}</div>` : ''}
-            </div>`).join('');
-          ldBody.innerHTML = `<div class="ld-section-lbl">Named Wars</div>${warsHtml || '<div class="ld-meta">No major wars recorded yet.</div>'}
-            <div class="ld-section-lbl">Legendary Heirlooms &amp; Masterworks</div>${artsHtml || '<div class="ld-meta">No masterworks forged yet.</div>'}`;
-        } else if (legendsTab === 'ages') {
-          renderSubFilters([]);
-          const [eras, mag] = await Promise.all([
-            fetch('api/eras').then(r => r.json()),
-            fetch('api/magic').then(r => r.json())
-          ]);
-          const erasHtml = (eras || []).map(e => `
-            <div class="ld-card">
-              <div class="ld-title">${escHtml(e.name)} <span class="ld-badge epic">Years ${e.start_year}–${e.end_year}</span></div>
-              <div class="ld-meta" style="color:#cbd5e1;">${escHtml(e.summary)} (${e.event_count} events)</div>
-            </div>`).join('');
-          const wondersHtml = (mag.wonders || []).map(w => `
-            <div class="ld-card"><div class="ld-title">${escHtml(w.name)}</div><div class="ld-meta">${escHtml(w.city_name)} · ${escHtml(w.style_name)} (Year ${w.built_year})</div><div class="ld-meta" style="color:#cbd5e1;">${escHtml(w.description)}</div></div>`).join('');
-          const leaguesHtml = (mag.trade_leagues || []).map(l => `
-            <div class="ld-card"><div class="ld-title">${escHtml(l.name)}</div><div class="ld-meta">Members: ${escHtml((l.member_names||[]).join(', '))} · Specialty: ${escHtml(l.specialty)}</div></div>`).join('');
-          const ordersHtml = (mag.arcane_orders || []).map(o => `
-            <div class="ld-card"><div class="ld-title">${escHtml(o.name)} <span class="ld-badge">${escHtml(o.school)}</span></div><div class="ld-meta">Founded Year ${o.founded_year} · Ley ${(o.ley_strength||0).toFixed(2)}</div></div>`).join('');
-          const beastsHtml = (mag.mythic_beasts || []).map(b => `
-            <div class="ld-card"><div class="ld-title">${escHtml(b.name)} (${escHtml(b.kind)}) <span class="ld-badge ${b.active ? 'tragic' : 'triumphant'}">${b.active ? 'Raging' : 'Slain'}</span></div><div class="ld-meta">Awakened Year ${b.awakened_year} · ${b.victims} victims${b.slayer_name ? ' · Slain by ' + escHtml(b.slayer_name) + ' (Year ' + b.slain_year + ')' : ''}</div></div>`).join('');
-          ldBody.innerHTML = `<div class="ld-section-lbl">World Ages (Magic: ${escHtml(mag.magic_level || 'Subtle')})</div>${erasHtml}
-            <div class="ld-section-lbl">Wonders of the World</div>${wondersHtml || '<div class="ld-meta">No wonders completed yet.</div>'}
-            <div class="ld-section-lbl">Merchant Trade Leagues</div>${leaguesHtml || '<div class="ld-meta">No trade leagues chartered yet.</div>'}
-            <div class="ld-section-lbl">Arcane Orders</div>${ordersHtml || '<div class="ld-meta">No arcane orders founded.</div>'}
-            <div class="ld-section-lbl">Mythic Calamities</div>${beastsHtml || '<div class="ld-meta">No mythic beasts awakened.</div>'}`;
-        } else if (legendsTab === 'packs') {
-          renderSubFilters([]);
-          const data = await fetch('api/packs').then(r => r.json());
-          const packs = data.packs || [];
-          const issues = data.lint_issues || [];
-          const keys = data.phrase_keys || [];
-          const recent = (data.recent_storylets || []).slice().reverse();
-          const packsHtml = packs.map(pk => `
-            <div class="ld-card">
-              <div class="ld-card-head">
-                <div>
-                  <div class="ld-title">${escHtml(pk.name)} <span class="ld-badge">${escHtml(pk.id)} v${escHtml(pk.version||'1.0')}</span>${pk.embedded ? '<span class="ld-badge epic">Built-In</span>' : '<span class="ld-badge triumphant">Drop-In</span>'}</div>
-                  <div class="ld-meta">${escHtml(pk.description || '')}</div>
-                  <div class="ld-meta" style="margin-top:4px;">Phrases: ${pk.phrase_keys} · Storylets: ${pk.storylet_count} · Ruins: ${pk.ruin_count} · Plagues: ${pk.plague_count} · Ballads: ${pk.ballad_count}${pk.magic_min ? ' · Magic ≥ ' + escHtml(pk.magic_min) : ''}</div>
-                  ${(pk.error_count > 0 || pk.warning_count > 0) ? `<div class="ld-meta" style="color:#fca5a5;">Lint: ${pk.error_count} errors, ${pk.warning_count} warnings</div>` : ''}
-                </div>
-                <button class="ld-fly" onclick="toggleContentPack('${escHtml(pk.id)}', ${!pk.enabled})">${pk.enabled ? 'Enabled ✓' : 'Disabled'}</button>
-              </div>
-            </div>`).join('');
-          const keyOpts = keys.map(k => `<option value="${escHtml(k)}">${escHtml(k)}</option>`).join('');
-          const lintHtml = issues.length ? `<div class="ld-section-lbl">Pack Linter Issues (${issues.length})</div>` + issues.map(li => `
-            <div class="ld-card" style="padding:8px 10px;"><span class="ld-badge ${li.severity==='error'?'tragic':'epic'}">${escHtml(li.severity)}</span> <strong>${escHtml(li.pack_id)}</strong> (${escHtml(li.file)}): ${escHtml(li.message)}</div>`).join('') : '';
-          const recentHtml = recent.length ? recent.slice(0, 12).map(ev => `
-            <div class="ld-card">
-              <div class="ld-title">${escHtml(ev.title)} <span class="ld-badge">${escHtml(ev.pack_id)}</span><span class="ld-badge epic">Yr ${ev.year}</span></div>
-              <div class="ld-prose">${escHtml(ev.message)}</div>
-            </div>`).join('') : '<div class="ld-meta">No pack storylets have fired yet — tick history to watch them unfold!</div>';
-          ldBody.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <div class="ld-section-lbl" style="margin:0;">Installed Content &amp; Event Packs (${packs.length})</div>
-              <button class="ld-fly" onclick="reloadContentPacks()">↻ Reload Packs from Disk</button>
-            </div>
-            ${packsHtml}
-            ${lintHtml}
-            <div class="ld-section-lbl">Live Phrase &amp; Grammar Tester</div>
-            <div class="ld-card">
-              <div style="display:flex; gap:6px; align-items:center;">
-                <select id="pack-phrase-select" class="styled-select" style="flex:1; font-size:0.78rem; padding:4px 8px;">${keyOpts}</select>
-                <button class="ld-fly" onclick="previewPackPhrase()">Roll 3</button>
-              </div>
-              <div id="pack-phrase-out" class="ld-meta" style="margin-top:8px; color:#cbd5e1;">Pick a phrase key and click Roll 3 to preview live grammar expansions.</div>
-            </div>
-            <div class="ld-section-lbl">Recent Pack Storylets (${recent.length})</div>
-            ${recentHtml}`;
-        }
-      } catch (err) {
-        ldBody.innerHTML = `<div class="ld-card">Error loading legends: ${escHtml(err.message)}</div>`;
-      }
-    }
-
-    async function toggleContentPack(id, enabled) {
-      await fetch(`api/packs/toggle?id=${encodeURIComponent(id)}&enabled=${enabled}`);
-      loadLegendsTab();
-    }
-    async function reloadContentPacks() {
-      await fetch('api/packs/reload');
-      loadLegendsTab();
-    }
-    async function previewPackPhrase() {
-      const sel = document.getElementById('pack-phrase-select');
-      const out = document.getElementById('pack-phrase-out');
-      if (!sel || !out) return;
-      const data = await fetch(`api/packs/preview?key=${encodeURIComponent(sel.value)}`).then(r => r.json());
-      out.innerHTML = (data.samples || []).map(s => `<div style="margin-top:4px;">• ${escHtml(s)}</div>`).join('') || 'No matching entries.';
-    }
-
-    initUI();
-    reloadGeoJSON();
-    reloadLandmarks();
-
-    // Measure tool integration
-    const measureOptions = {
-      position: 'topleft', unit: 'metric', activeColor: '#3b82f6', completedColor: '#60a5fa'
-    };
-    new L.Control.Measure(measureOptions).addTo(map);
-  </script>
+  <script src="app.js"></script>
+  <script src="atlas.js"></script>
 </body>
 </html>
