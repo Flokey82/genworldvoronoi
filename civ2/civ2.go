@@ -2,6 +2,8 @@ package civ2
 
 import (
 	"log"
+
+	"github.com/Flokey82/genworldvoronoi/bio"
 	"github.com/Flokey82/genworldvoronoi/geo"
 	"github.com/Flokey82/go_gens/genlanguage"
 )
@@ -27,6 +29,7 @@ const (
 
 type Civ struct {
 	*geo.Geo
+	Bio            *bio.Bio // Optional biological layer (procedural flora, fauna & fungi)
 	SoilExhaustion []float64
 	arableLandFunc func(int) float64
 	climateFunc    func(int) float64
@@ -48,9 +51,22 @@ type Civ struct {
 	nextFactionID  int
 	nextArtifactID int
 	People         []*Person // People in the world
-	TradeRoutes   []*TradeRoute
-	Relationships map[ObjectReference]map[ObjectReference]int
-	disasterFunc  func(int) geo.GeoDisasterChance
+	TradeRoutes    []*TradeRoute
+	TradeLeagues   []*TradeLeague
+	Embargoes      []*TradeEmbargo
+	Wonders        []*Wonder
+	ArcaneOrders   []*ArcaneOrder
+	MythicThreats  []*MythicThreat
+	Artifacts      []*Artifact
+	Wars           []*War
+	Secrets        []*Secret
+	Hooks          []*Hook
+	Rumors         []*Rumor
+	Schemes        []*Scheme
+	lastCultExpYr  int64
+	lastCultCount  int
+	Relationships  map[ObjectReference]map[ObjectReference]int
+	disasterFunc   func(int) geo.GeoDisasterChance
 
 	*History
 	Archive *Archive // Persistent indexed archive of all people (living & dead) and events
@@ -90,6 +106,12 @@ func NewCiv(g *geo.Geo, cfg *CivConfig) *Civ {
 		return cost, true
 	})
 	return c
+}
+
+// SetBio attaches the planetary biosphere so cultures, clothing, cuisine, trade,
+// and stories can draw directly from local procedural flora, fauna, and fungi.
+func (m *Civ) SetBio(b *bio.Bio) {
+	m.Bio = b
 }
 
 func (m *Civ) GenerateCivilization() {
@@ -180,6 +202,7 @@ func (m *Civ) GenerateCivilization() {
 			seeds = append(seeds, c.ID)
 		}
 		m.expandCultures(seeds)
+		m.refreshAllCultureMaterials()
 
 		// Flood-fill city-state territories in a single O(N log N) multi-source Dijkstra pass.
 		csSeeds := make([]int, 0, len(m.CityStates.Objects))
@@ -206,6 +229,7 @@ func (m *Civ) GenerateCivilization() {
 
 		// Lastly, flood-fill religions since their bounds depend on Culture/State borders
 		m.ExpandReligions()
+		m.initMagicWorld()
 
 		log.Printf("Legacy Seeding Mode: Flood-fill completed.")
 	}
@@ -264,8 +288,22 @@ func (m *Civ) Tick() {
 	// Update people.
 	m.tickPeople(nDays)
 
-	// Update trade.
+	// Update trade & economic powerhouses (Trade Leagues, Embargoes, Wonders).
 	m.tickTrade(nDays)
+	m.tickEconomicPowers()
+
+	// Update configurable fantasy & magic layer (Arcane Orders, Ley Talent, Mythic Beasts).
+	m.tickMagic()
+
+	// Update Dwarf-Fortress personal arcs (Fey Moods, Feasts/Poisonings, Forbidden Loves, Vows).
+	m.tickDrama()
+
+	// Update Royal Courts / Tribal Councils and Crusader Kings-style Intrigue (Stress, Secrets, Rumors, Schemes).
+	m.tickCourts()
+	m.tickIntrigue()
+
+	// Keep Archive world registries synchronized.
+	m.Archive.SyncWorldState(m)
 
 	// Sync the global population map.
 	m.syncPopulation()

@@ -41,8 +41,7 @@ func (m *Civ) evaluateWarDeclaration(a, b peopleThing, opinion float64) {
 		exhausted := (milA != nil && milA.Power < 5) || (milB != nil && milB.Power < 5) ||
 			a.GetPopulation() < 50 || b.GetPopulation() < 50
 		if exhausted || (opinion > -0.2 && m.Rand.Float64() < 0.15) || m.Rand.Float64() < 0.05 {
-			m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipHostile)
-			m.History.AddEvent("peace", fmt.Sprintf("%s and %s signed a peace treaty.", a.String(), b.String()), a.Ref())
+			m.concludeNamedWar(a, b)
 			return
 		}
 		m.resolveCombat(a, b)
@@ -53,7 +52,14 @@ func (m *Civ) evaluateWarDeclaration(a, b peopleThing, opinion float64) {
 	switch {
 	case opinion >= 0.6 && rel != DiplomacyRelationshipAllied:
 		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipAllied)
-		m.History.AddEvent("alliance", fmt.Sprintf("%s and %s formed an alliance.", a.String(), b.String()), a.Ref())
+		m.History.AddCausalEvent("alliance",
+			fmt.Sprintf("%s and %s forged a solemn alliance.", entityCleanName(a), entityCleanName(b)),
+			a.Ref(), EventMeta{
+				Participants: []ObjectReference{a.Ref(), b.Ref()},
+				RegionID:     a.GetRegionID(),
+				Tags:         []string{"alliance", "diplomacy"},
+				DramaWeight:  3.5,
+			})
 		return
 	case opinion >= 0.25 && rel < DiplomacyRelationshipFriendly:
 		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipFriendly)
@@ -70,10 +76,19 @@ func (m *Civ) evaluateWarDeclaration(a, b peopleThing, opinion float64) {
 		return
 	}
 
+	// Check if an active Trade Embargo gives a Trade War Casus Belli!
+	for _, emb := range m.Embargoes {
+		if emb.Active && ((emb.Imposer == a.Ref() && emb.Target == b.Ref()) || (emb.Imposer == b.Ref() && emb.Target == a.Ref())) {
+			if m.Rand.Float64() < 0.25 {
+				m.startNamedWar(a, b, CasusTradeEmbargo, emb.CauseEventID)
+				return
+			}
+		}
+	}
+
 	// Declare war if opinion is very low and aggressiveness is high.
-	if opinion < -0.7 && mil.Aggressiveness > 0.5 && m.Rand.Float64() < 0.2 {
-		m.SetRelationship(a.Ref(), b.Ref(), DiplomacyRelationshipWar)
-		m.History.AddEvent("war", fmt.Sprintf("%s has declared war on %s!", a.String(), b.String()), a.Ref())
+	if (opinion < -0.55 && mil.Aggressiveness > 0.35 && m.Rand.Float64() < 0.20) || (opinion < -0.7 && m.Rand.Float64() < 0.15) {
+		m.startNamedWar(a, b, CasusBorder, 0)
 	}
 }
 

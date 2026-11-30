@@ -147,6 +147,11 @@ func (m *Geo) generatePostElevation() {
 	m.assignCloudCoverAndSunlight()
 	m.initWeather()
 	log.Println("Done weather in ", time.Since(start).String())
+
+	// Compute resolution-invariant tectonic ley intensity field for optional fantasy/magic.
+	start = time.Now()
+	m.assignLeyLines()
+	log.Println("Done ley lines in ", time.Since(start).String())
 }
 
 func (m *Geo) Tick() {

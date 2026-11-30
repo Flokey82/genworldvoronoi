@@ -1,8 +1,6 @@
 package bio
 
 import (
-	"math/rand"
-
 	"github.com/Flokey82/go_gens/genlanguage"
 )
 
@@ -11,19 +9,19 @@ func (b *Bio) genSpeciesNameByFamily(fam SpeciesFamily) string {
 	// Get a random name from the list.
 	names := speciesFamilyToCommonNames[fam]
 	if names != nil {
-		baseName = names[rand.Intn(len(names))]
+		baseName = names[b.rand.Intn(len(names))]
 	}
 
-	switch rand.Intn(3) {
+	switch b.rand.Intn(3) {
 	case 0:
 		adjs := genlanguage.GenBase[genlanguage.GenBaseAdjective]
-		return adjs[rand.Intn(len(adjs))] + " " + baseName
+		return adjs[b.rand.Intn(len(adjs))] + " " + baseName
 	case 1:
 		cols := genlanguage.GenBase[genlanguage.GenBaseColor]
-		return cols[rand.Intn(len(cols))] + " " + baseName
+		return cols[b.rand.Intn(len(cols))] + " " + baseName
 	case 2:
 		noun := genlanguage.GenBase[genlanguage.GenBaseGenitive]
-		return noun[rand.Intn(len(noun))] + " " + baseName
+		return noun[b.rand.Intn(len(noun))] + " " + baseName
 	}
 
 	return baseName

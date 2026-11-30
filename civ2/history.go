@@ -36,25 +36,39 @@ const (
 	ObjectTypeLeadership
 	ObjectTypeArtifact
 	ObjectTypeSettlement
+	ObjectTypeWar
+	ObjectTypeWonder
+	ObjectTypeBeast
+	ObjectTypeTradeLeague
+	ObjectTypeArcaneOrder
 )
 
 type ObjectReference struct {
-	ID   int  // ID of the object that the event is about.
-	Type byte // Type of the object that the event is about.
+	ID   int  `json:"id"`   // ID of the object that the event is about.
+	Type byte `json:"type"` // Type of the object that the event is about.
 }
 
 type Event struct {
-	Year int64           // Year the event occurred.
-	Day  int64           // Day of year the event occurred.
-	Type string          // Event category (e.g., Death, Founding, War, Trade).
-	Msg  string          // Message that describes the event.
-	ID   ObjectReference // Reference to the object that the event is about.
+	EventID      int               // Assigned sequentially by History
+	Year         int64             // Year the event occurred.
+	Day          int64             // Day of year the event occurred.
+	Type         string            // Event category (e.g., Death, Founding, War, Trade).
+	Msg          string            // Message that describes the event.
+	ID           ObjectReference   // Reference to the primary object that the event is about.
+	Participants []ObjectReference // All entities involved in this event.
+	RegionID     int               // Geographic region where the event happened (-1 if none).
+	CauseEventID int               // Upstream event that triggered this event (0 if root).
+	Tags         []string          // Emotional/narrative tags ("betrayal", "sacrifice", "vengeance", "romance", "heroic", "tragic", "magic", "feast", "poison").
+	DramaWeight  float64           // Narrative weight [0..10] for Chronicler ranking.
+}
 
-	// TODO: Related event(s), related object(s), etc.?
-	// For example, the death of a person might be related to the birth of a
-	// child, or the founding of a city.
-	// Related object(s) might be the city that a person was born in, or the
-	// people that were killed in a battle.
+// EventMeta carries optional causal, spatial, and narrative annotations for an event.
+type EventMeta struct {
+	Participants []ObjectReference
+	RegionID     int
+	CauseEventID int
+	Tags         []string
+	DramaWeight  float64
 }
 
 func (e *Event) String() string {
@@ -73,12 +87,23 @@ func (h *History) GetEvents(id int, t byte) []*Event {
 
 // AddEvent adds an event to the history and returns a pointer to the event.
 func (h *History) AddEvent(t string, msg string, id ObjectReference) *Event {
+	return h.AddCausalEvent(t, msg, id, EventMeta{RegionID: -1})
+}
+
+// AddCausalEvent adds an event with full causal, participant, regional, and narrative metadata.
+func (h *History) AddCausalEvent(t string, msg string, id ObjectReference, meta EventMeta) *Event {
 	event := &Event{
-		Year: h.GetYear(),
-		Day:  int64(h.GetDayOfYear()),
-		Type: t,
-		Msg:  msg,
-		ID:   id,
+		EventID:      len(h.Events) + 1,
+		Year:         h.GetYear(),
+		Day:          int64(h.GetDayOfYear()),
+		Type:         t,
+		Msg:          msg,
+		ID:           id,
+		Participants: meta.Participants,
+		RegionID:     meta.RegionID,
+		CauseEventID: meta.CauseEventID,
+		Tags:         meta.Tags,
+		DramaWeight:  meta.DramaWeight,
 	}
 	h.Events = append(h.Events, event)
 	if h.OnEvent != nil {

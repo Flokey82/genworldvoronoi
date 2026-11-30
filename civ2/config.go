@@ -1,5 +1,27 @@
 package civ2
 
+// MagicLevel controls the prevalence of ley lines, arcane traditions, and mythic threats.
+type MagicLevel int
+
+const (
+	MagicNone   MagicLevel = iota // Purely historical/mundane world
+	MagicSubtle                   // Low/subtle fantasy (rare ley nexuses, occasional archmages & beasts)
+	MagicMythic                   // High/mythic fantasy (prominent arcane orders, ley architecture, wyrms)
+)
+
+func (ml MagicLevel) String() string {
+	switch ml {
+	case MagicNone:
+		return "None"
+	case MagicSubtle:
+		return "Subtle"
+	case MagicMythic:
+		return "Mythic"
+	default:
+		return "Subtle"
+	}
+}
+
 // CivConfig is a struct that holds all configuration options for civilization generation.
 type CivConfig struct {
 	NumCultures              int  // (Min) Number of generated cultures
@@ -23,7 +45,8 @@ type CivConfig struct {
 	MigrationToNClosestCities                     int     // Number of the N closest cities to migrate to (in case of disaster)
 	MigrationToNewSettlementWithinNRegions        int     // Depth of graph traversal for finding a suitable new settlement location.
 	MigrationFatalityChance                       float64 // Chance of death during migration per region traversed.
-	SeedEntities                            bool    // Enable legacy pre-seeding of cities, empires, etc. If false, turns on Cradle of Civilization mode.
+	SeedEntities                            bool       // Enable legacy pre-seeding of cities, empires, etc. If false, turns on Cradle of Civilization mode.
+	MagicLevel                              MagicLevel // Configurable fantasy/magic intensity (default: MagicSubtle)
 }
 
 // NewCivConfig returns a new config for civilization generation.
@@ -49,5 +72,6 @@ func NewCivConfig() *CivConfig {
 		MigrationToNewSettlementWithinNRegions:        10,
 		MigrationFatalityChance:                       0.02,
 		SeedEntities:                            true,
+		MagicLevel:                              MagicSubtle,
 	}
 }

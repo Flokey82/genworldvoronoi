@@ -33,11 +33,14 @@ func NewMapFromConfig(seed int64, cfg *Config) (*Map, error) {
 	}
 
 	// Initialize the map.
+	b := bio.NewBio(geo, cfg.BioConfig)
+	c := civ2.NewCiv(geo, cfg.CivConfig)
+	c.SetBio(b)
 	m := &Map{
 		Geo: geo,
-		Bio: bio.NewBio(geo, cfg.BioConfig),
+		Bio: b,
 		//Civ: civ.NewCiv(geo, cfg.CivConfig),
-		Civ: civ2.NewCiv(geo, cfg.CivConfig),
+		Civ: c,
 	}
 	m.generateMap()
 

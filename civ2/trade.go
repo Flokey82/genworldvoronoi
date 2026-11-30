@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	tradeRadiusKm    = 900.0 // Maximum trade range in km
-	surplusThreshold = 100   // Amount above which we consider a resource for export
-	needThreshold    = 10    // Amount below which we consider a resource for import
+	tradeRadiusKm         = 900.0  // Maximum land trade range in km
+	maritimeTradeRadiusKm = 2400.0 // Extended ocean-current maritime trade range for coastal ports
+	surplusThreshold      = 100    // Amount above which we consider a resource for export
+	needThreshold         = 10     // Amount below which we consider a resource for import
 )
 
 // AnalyzeNeeds returns a list of resources the entity is low on.
@@ -77,21 +78,47 @@ func (m *Civ) EstablishTradeRoute(src, dst peopleThing) bool {
 	if m.hasActiveTradeRoute(src, dst) {
 		return false
 	}
-	// Do not trade while at war.
-	if m.GetRelationship(src.Ref(), dst.Ref()) == DiplomacyRelationshipWar {
+	// Do not trade while at war or under a trade embargo.
+	if m.GetRelationship(src.Ref(), dst.Ref()) == DiplomacyRelationshipWar || m.isEmbargoed(src.Ref(), dst.Ref()) {
 		return false
+	}
+
+	// Determine whether both endpoints are coastal / seafaring ports eligible for maritime trade.
+	srcR, dstR := src.GetRegionID(), dst.GetRegionID()
+	srcCoastal := srcR >= 0 && srcR < len(m.RegCellTypes.Values) && m.RegCellTypes.Values[srcR] == geo.CellTypeCoastalLand
+	dstCoastal := dstR >= 0 && dstR < len(m.RegCellTypes.Values) && m.RegCellTypes.Values[dstR] == geo.CellTypeCoastalLand
+	isMaritime := srcCoastal && dstCoastal
+
+	maxRange := tradeRadiusKm
+	if isMaritime {
+		maxRange = maritimeTradeRadiusKm
 	}
 
 	// Distance check in unit-sphere radians converted from km.
-	distRad := m.Geo.GetDistance(src.GetRegionID(), dst.GetRegionID())
-	if distRad*unitDistToKm > tradeRadiusKm {
+	distRad := m.Geo.GetDistance(srcR, dstR)
+	if distRad*unitDistToKm > maxRange {
 		return false
 	}
 
+	currentBonus := 1.0
+	if isMaritime {
+		currentBonus = m.oceanCurrentTradeBonus(srcR, dstR)
+	}
+
+	var specialty string
+	if c := src.GetCulture(); c != nil && len(c.Specialties) > 0 {
+		specialty = c.Specialties[0].Name
+	} else if c := dst.GetCulture(); c != nil && len(c.Specialties) > 0 {
+		specialty = c.Specialties[0].Name
+	}
+
 	route := &TradeRoute{
-		Source:      src,
-		Destination: dst,
-		Active:      true,
+		Source:        src,
+		Destination:   dst,
+		IsMaritime:    isMaritime,
+		CurrentBonus:  currentBonus,
+		SpecialtyGood: specialty,
+		Active:        true,
 	}
 
 	// Match src surplus -> dst needs (exports) and dst surplus -> src needs (imports).
@@ -129,7 +156,47 @@ func (m *Civ) EstablishTradeRoute(src, dst peopleThing) bool {
 	}
 
 	m.TradeRoutes = append(m.TradeRoutes, route)
-	m.History.AddEvent("trade", fmt.Sprintf("Established trade route between %s and %s", src.String(), dst.String()), src.Ref())
+	modeLabel := "land caravan"
+	if isMaritime {
+		modeLabel = fmt.Sprintf("ocean-current sea lane (%.2fx current boost)", currentBonus)
+	}
+	specNote := ""
+	if specialty != "" {
+		specNote = fmt.Sprintf(" carrying %s", specialty)
+	}
+	m.History.AddCausalEvent(HistoryEventTrade,
+		fmt.Sprintf("Established %s between %s and %s%s.", modeLabel, src.String(), dst.String(), specNote),
+		src.Ref(), EventMeta{
+			Participants: []ObjectReference{src.Ref(), dst.Ref()},
+			RegionID:     srcR,
+			Tags:         []string{"trade", "economy"},
+			DramaWeight:  2.0,
+		})
+
+	// Cross-cultural trade can spark Culinary Fusion!
+	cA, cB := src.GetCulture(), dst.GetCulture()
+	if m.Bio != nil && cA != nil && cB != nil && cA.ID != cB.ID && cA.Cuisine != nil {
+		var rB []int
+		for r, cid := range m.Cultures.Regions {
+			if cid == cB.ID {
+				rB = append(rB, r)
+			}
+		}
+		if len(rB) == 0 {
+			rB = []int{dstR}
+		}
+		if dish := cA.Cuisine.EvolveFusionDish(cA.Name, cB.Name, m.Bio.GetRegionalEcology(rB)); dish != nil {
+			cA.Prestige += 3.0
+			m.History.AddCausalEvent(HistoryEventCulture,
+				fmt.Sprintf("Trade with the %s inspired a new %s delicacy: %s.", cB.Name, cA.Name, dish.Name),
+				cA.Ref(), EventMeta{
+					Participants: []ObjectReference{cA.Ref(), cB.Ref()},
+					RegionID:     srcR,
+					Tags:         []string{"culture", "cuisine", "trade"},
+					DramaWeight:  3.0,
+				})
+		}
+	}
 	return true
 }
 
@@ -148,7 +215,7 @@ func (m *Civ) tickTrade(nDays int) {
 			r.Active = false
 			continue
 		}
-		if m.GetRelationship(r.Source.Ref(), r.Destination.Ref()) == DiplomacyRelationshipWar {
+		if m.GetRelationship(r.Source.Ref(), r.Destination.Ref()) == DiplomacyRelationshipWar || m.isEmbargoed(r.Source.Ref(), r.Destination.Ref()) {
 			r.Active = false
 			continue
 		}
@@ -159,15 +226,24 @@ func (m *Civ) tickTrade(nDays int) {
 			continue
 		}
 
+		bonus := r.CurrentBonus
+		if bonus < 1.0 {
+			bonus = 1.0
+		}
+		if r.SpecialtyGood != "" {
+			bonus += 0.25
+		}
+
 		for _, item := range r.Exp {
 			qty := item.Amount * scale
 			if srcStorage.RemoveResource(item.Res, qty) {
 				dstStorage.AddResource(item.Res, qty)
+				gold := int(float64(qty) * bonus)
 				if g := r.Source.GetGoverningPeople(); g != nil {
-					g.Gold += qty
+					g.Gold += gold
 				}
 				if g := r.Destination.GetGoverningPeople(); g != nil {
-					g.Gold += qty / 2
+					g.Gold += max(1, gold/2)
 				}
 			}
 		}
@@ -175,11 +251,12 @@ func (m *Civ) tickTrade(nDays int) {
 			qty := item.Amount * scale
 			if dstStorage.RemoveResource(item.Res, qty) {
 				srcStorage.AddResource(item.Res, qty)
+				gold := int(float64(qty) * bonus)
 				if g := r.Destination.GetGoverningPeople(); g != nil {
-					g.Gold += qty
+					g.Gold += gold
 				}
 				if g := r.Source.GetGoverningPeople(); g != nil {
-					g.Gold += qty / 2
+					g.Gold += max(1, gold/2)
 				}
 			}
 		}

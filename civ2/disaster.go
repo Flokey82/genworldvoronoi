@@ -98,6 +98,18 @@ func (m *Civ) applyDisasterImpact(e peopleThing, dis geo.Disaster, severityScale
 			}
 		}
 	}
+	// Apply mitigation from vernacular material culture (architecture, climate clothing, diet diversity).
+	if cult := e.GetCulture(); cult != nil {
+		if cult.Architecture != nil {
+			popLoss *= cult.Architecture.DisasterMitigation(dis.Name)
+		}
+		if cult.Attire != nil {
+			popLoss *= cult.Attire.DisasterMitigation(dis.Name)
+		}
+		if cult.Cuisine != nil {
+			popLoss *= cult.Cuisine.DisasterMitigation(dis.Name)
+		}
+	}
 	if popLoss > 0.65 {
 		popLoss = 0.65
 	}

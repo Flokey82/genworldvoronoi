@@ -251,9 +251,102 @@ var (
 				if g := pt.GetGoverningPeople(); g != nil {
 					g.Satisfaction.Add(0.015)
 				}
+				if cult := pt.GetCulture(); cult != nil {
+					cult.Prestige += 0.25
+				}
 			}
 		},
 		Description: "Increases research and knowledge accumulation.",
+	}
+
+	BlueprintWorkshop = &ConstructionBlueprint{
+		Name: "Artisan Workshop",
+		Cost: &ConstructionCost{
+			ResourceTypes: []ResTypeAmount{
+				{Type: geo.ResourceTypeWood, Amount: 40},
+				{Type: geo.ResourceTypeStone, Amount: 25},
+			},
+		},
+		Effects: func(e Constructible, m *Civ) {
+			if pt, ok := e.(peopleThing); ok {
+				if g := pt.GetGoverningPeople(); g != nil {
+					g.Gold += max(2, e.GetPopulation()/180)
+				}
+				if cult := pt.GetCulture(); cult != nil {
+					cult.Prestige += 0.35
+				}
+			}
+		},
+		Description: "Produces regional appellation crafts, dyed textiles, and masterworks.",
+	}
+
+	BlueprintHarbor = &ConstructionBlueprint{
+		Name: "Grand Harbor",
+		Cost: &ConstructionCost{
+			ResourceTypes: []ResTypeAmount{
+				{Type: geo.ResourceTypeWood, Amount: 65},
+				{Type: geo.ResourceTypeStone, Amount: 40},
+			},
+		},
+		Requires: func(e Constructible, m *Civ) bool {
+			r := e.GetRegionID()
+			return r >= 0 && r < len(m.RegCellTypes.Values) && m.RegCellTypes.Values[r] == geo.CellTypeCoastalLand
+		},
+		Effects: func(e Constructible, m *Civ) {
+			if pt, ok := e.(peopleThing); ok {
+				if g := pt.GetGoverningPeople(); g != nil {
+					g.Gold += max(3, e.GetPopulation()/140)
+				}
+			}
+		},
+		Description: "Unlocks long-distance ocean-current maritime trade and naval wealth.",
+	}
+
+	BlueprintGrandBazaar = &ConstructionBlueprint{
+		Name: "Grand Bazaar",
+		Cost: &ConstructionCost{
+			ResourceTypes: []ResTypeAmount{
+				{Type: geo.ResourceTypeWood, Amount: 60},
+				{Type: geo.ResourceTypeStone, Amount: 60},
+			},
+		},
+		Requires: func(e Constructible, m *Civ) bool {
+			return e.GetPopulation() >= 1500
+		},
+		Effects: func(e Constructible, m *Civ) {
+			if pt, ok := e.(peopleThing); ok {
+				if g := pt.GetGoverningPeople(); g != nil {
+					g.Gold += max(5, e.GetPopulation()/110)
+					g.Satisfaction.Add(0.01)
+				}
+				if cult := pt.GetCulture(); cult != nil {
+					cult.Prestige += 0.45
+				}
+			}
+		},
+		Description: "A bustling emporium of exotic spices, dyes, and merchant guilds.",
+	}
+
+	BlueprintArcaneSpire = &ConstructionBlueprint{
+		Name: "Arcane Spire",
+		Cost: &ConstructionCost{
+			ResourceTypes: []ResTypeAmount{
+				{Type: geo.ResourceTypeStone, Amount: 80},
+				{Type: geo.ResourceTypeMetal, Amount: 20},
+			},
+		},
+		Requires: func(e Constructible, m *Civ) bool {
+			r := e.GetRegionID()
+			return m.MagicLevel != MagicNone && r >= 0 && r < len(m.LeyIntensity) && m.LeyIntensity[r] >= 0.48
+		},
+		Effects: func(e Constructible, m *Civ) {
+			if pt, ok := e.(peopleThing); ok {
+				if cult := pt.GetCulture(); cult != nil {
+					cult.Prestige += 0.65
+				}
+			}
+		},
+		Description: "Channels tectonic ley energy to ward the city and empower mages.",
 	}
 
 	AllBlueprints = []*ConstructionBlueprint{
@@ -267,6 +360,10 @@ var (
 		BlueprintGemMine,
 		BlueprintMarket,
 		BlueprintLibrary,
+		BlueprintWorkshop,
+		BlueprintHarbor,
+		BlueprintGrandBazaar,
+		BlueprintArcaneSpire,
 	}
 )
 

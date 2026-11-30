@@ -78,6 +78,52 @@ var (
 		DependsOn:            []*Skill{SkillMining},
 		RequiresResourceType: []geo.ResourceType{geo.ResourceTypeMetal},
 	}
+	SkillSeafaring = &Skill{
+		ID:            11,
+		Name:          "Seafaring",
+		DependsOn:     []*Skill{SkillFishing},
+		RequiresWater: true,
+	}
+	SkillWeaving = &Skill{
+		ID:        12,
+		Name:      "Weaving",
+		DependsOn: []*Skill{SkillGathering},
+	}
+	SkillDyeing = &Skill{
+		ID:        13,
+		Name:      "Dyeing",
+		DependsOn: []*Skill{SkillWeaving},
+	}
+	SkillFermentation = &Skill{
+		ID:        14,
+		Name:      "Fermentation",
+		DependsOn: []*Skill{SkillGathering},
+	}
+	SkillArchitecture = &Skill{
+		ID:        15,
+		Name:      "Architecture",
+		DependsOn: []*Skill{SkillMasonry},
+	}
+	SkillGlassblowing = &Skill{
+		ID:        16,
+		Name:      "Glassblowing",
+		DependsOn: []*Skill{SkillMasonry},
+	}
+	SkillBanking = &Skill{
+		ID:        17,
+		Name:      "Banking",
+		DependsOn: []*Skill{SkillAgriculture},
+	}
+	SkillArcaneLore = &Skill{
+		ID:        18,
+		Name:      "Arcane Lore",
+		DependsOn: []*Skill{SkillGathering},
+	}
+	SkillRuneSmithing = &Skill{
+		ID:        19,
+		Name:      "Rune-Smithing",
+		DependsOn: []*Skill{SkillForging, SkillArcaneLore},
+	}
 )
 
 var allSkills = []*Skill{
@@ -91,6 +137,15 @@ var allSkills = []*Skill{
 	SkillCarpentry,
 	SkillMasonry,
 	SkillForging,
+	SkillSeafaring,
+	SkillWeaving,
+	SkillDyeing,
+	SkillFermentation,
+	SkillArchitecture,
+	SkillGlassblowing,
+	SkillBanking,
+	SkillArcaneLore,
+	SkillRuneSmithing,
 }
 
 func cultureTypeToStartingSkills(t CultureType) []*Skill {
@@ -122,6 +177,9 @@ func (m *Civ) developSkills(c *Culture, stats *regionStats, nDays int) {
 Bla:
 	for _, s := range allSkills {
 		if c.HasSkill(s) {
+			continue
+		}
+		if (s == SkillArcaneLore || s == SkillRuneSmithing) && m.MagicLevel == MagicNone {
 			continue
 		}
 
@@ -178,5 +236,5 @@ func (m *Civ) getRegionSkills(r int) []*Skill {
 		skills = append(skills, SkillMasonry)
 	}
 
-	return nil
+	return skills
 }

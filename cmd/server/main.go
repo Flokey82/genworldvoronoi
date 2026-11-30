@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,7 +96,8 @@ var (
 	migrationToNClosestCities                     int     = 10
 	migrationToNewSettlementWithinNRegions        int     = 10
 	migrationFatalityChance                       float64 = 0.02
-	seedEntities                            bool    = true
+	seedEntities                                  bool    = true
+	magicMode                                     string  = "subtle"
 )
 
 func init() {
@@ -123,6 +125,7 @@ func init() {
 	flag.IntVar(&migrationToNewSettlementWithinNRegions, "migration_n_regions", migrationToNewSettlementWithinNRegions, "migration n regions")
 	flag.Float64Var(&migrationFatalityChance, "migration_fatality_chance", migrationFatalityChance, "migration fatality chance")
 	flag.BoolVar(&seedEntities, "seed_entities", seedEntities, "seed entities")
+	flag.StringVar(&magicMode, "magic", magicMode, "magic intensity: none, subtle, mythic")
 }
 
 func main() {
@@ -154,6 +157,14 @@ func main() {
 	cfg.CivConfig.MigrationToNewSettlementWithinNRegions = migrationToNewSettlementWithinNRegions
 	cfg.CivConfig.MigrationFatalityChance = migrationFatalityChance
 	cfg.CivConfig.SeedEntities = seedEntities
+	switch strings.ToLower(strings.TrimSpace(magicMode)) {
+	case "none":
+		cfg.CivConfig.MagicLevel = civ2.MagicNone
+	case "mythic":
+		cfg.CivConfig.MagicLevel = civ2.MagicMythic
+	default:
+		cfg.CivConfig.MagicLevel = civ2.MagicSubtle
+	}
 
 	// Initialize the planet.
 	sp, err := genworldvoronoi.NewMapFromConfig(seed, cfg)
@@ -178,6 +189,16 @@ func main() {
 	router.HandleFunc("/api/people", apiPeopleHandler)
 	router.HandleFunc("/api/people/{id}", apiPersonDetailHandler)
 	router.HandleFunc("/api/events", apiEventsHandler)
+	router.HandleFunc("/api/stories", apiStoriesHandler)
+	router.HandleFunc("/api/chronicle", apiChronicleHandler)
+	router.HandleFunc("/api/eras", apiErasHandler)
+	router.HandleFunc("/api/cultures", apiCulturesHandler)
+	router.HandleFunc("/api/cultures/{id}/arch.svg", apiCultureArchSVGHandler)
+	router.HandleFunc("/api/ecology", apiEcologyHandler)
+	router.HandleFunc("/api/wars", apiWarsHandler)
+	router.HandleFunc("/api/artifacts", apiArtifactsHandler)
+	router.HandleFunc("/api/magic", apiMagicHandler)
+	router.HandleFunc("/api/intrigue", apiIntrigueHandler)
 	if useGlobe {
 		router.PathPrefix("/").Handler(http.FileServer(http.Dir("static_cesium")))
 	} else {
@@ -602,4 +623,176 @@ func apiEventsHandler(res http.ResponseWriter, req *http.Request) {
 	events := worldmap.Archive.SearchEvents(q)
 	worldMu.RUnlock()
 	writeJSON(res, events)
+}
+
+func apiStoriesHandler(res http.ResponseWriter, req *http.Request) {
+	tone := req.URL.Query().Get("tone")
+	limit := 25
+	if lStr := req.URL.Query().Get("limit"); lStr != "" {
+		if l, err := strconv.Atoi(lStr); err == nil && l > 0 && l <= 100 {
+			limit = l
+		}
+	}
+	worldMu.RLock()
+	stories := worldmap.Civ.ExtractStories(tone, limit)
+	year := worldmap.Geo.Calendar.GetYear()
+	worldMu.RUnlock()
+	writeJSON(res, map[string]any{
+		"year":    year,
+		"stories": stories,
+	})
+}
+
+func apiChronicleHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	bundle := worldmap.Civ.BuildStoryBundle(30)
+	worldMu.RUnlock()
+	writeJSON(res, bundle)
+}
+
+func apiErasHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	eras := worldmap.Civ.ComputeEras()
+	worldMu.RUnlock()
+	writeJSON(res, eras)
+}
+
+func apiCulturesHandler(res http.ResponseWriter, req *http.Request) {
+	type cultureDTO struct {
+		ID             int                          `json:"id"`
+		Name           string                       `json:"name"`
+		Type           string                       `json:"type"`
+		OriginLat      float64                      `json:"origin_lat"`
+		OriginLon      float64                      `json:"origin_lon"`
+		Prestige       float64                      `json:"prestige"`
+		GoldenAgeYears int                          `json:"golden_age_years"`
+		ArcaneSchool   string                       `json:"arcane_school,omitempty"`
+		Skills         []string                     `json:"skills"`
+		Ethos          []civ2.CultureTradition      `json:"ethos,omitempty"`
+		Specialties    []*civ2.RegionalGood         `json:"specialties,omitempty"`
+		Architecture   *civ2.VernacularArchitecture `json:"architecture,omitempty"`
+		ArchDesc       string                       `json:"arch_description,omitempty"`
+		Attire         *civ2.CulturalAttire         `json:"attire,omitempty"`
+		Cuisine        *civ2.CulturalCuisine        `json:"cuisine,omitempty"`
+	}
+	worldMu.RLock()
+	list := make([]cultureDTO, 0, len(worldmap.Civ.Cultures.Objects))
+	for _, c := range worldmap.Civ.Cultures.Objects {
+		var lat, lon float64
+		if c.ID >= 0 && c.ID < len(worldmap.Geo.LatLon) {
+			lat, lon = worldmap.Geo.LatLon[c.ID][0], worldmap.Geo.LatLon[c.ID][1]
+		}
+		skills := make([]string, 0, len(c.Skills))
+		for _, sk := range c.Skills {
+			skills = append(skills, sk.Name)
+		}
+		dto := cultureDTO{
+			ID:             c.ID,
+			Name:           c.Name,
+			Type:           c.Type.String(),
+			OriginLat:      lat,
+			OriginLon:      lon,
+			Prestige:       c.Prestige,
+			GoldenAgeYears: c.GoldenAgeYears,
+			ArcaneSchool:   c.ArcaneSchool,
+			Skills:         skills,
+			Ethos:          c.Ethos,
+			Specialties:    c.Specialties,
+			Architecture:   c.Architecture,
+			Attire:         c.Attire,
+			Cuisine:        c.Cuisine,
+		}
+		if c.Architecture != nil {
+			dto.ArchDesc = c.Architecture.Description()
+		}
+		list = append(list, dto)
+	}
+	worldMu.RUnlock()
+	writeJSON(res, list)
+}
+
+func apiCultureArchSVGHandler(res http.ResponseWriter, req *http.Request) {
+	id, err := strconv.Atoi(mux.Vars(req)["id"])
+	if err != nil {
+		http.Error(res, "invalid culture id", http.StatusBadRequest)
+		return
+	}
+	worldMu.RLock()
+	c := worldmap.Civ.GetCulture(id)
+	var svg string
+	if c != nil && c.Architecture != nil {
+		svg = c.Architecture.RenderFacadeSVG()
+	}
+	worldMu.RUnlock()
+	if svg == "" {
+		http.Error(res, "culture architecture not found", http.StatusNotFound)
+		return
+	}
+	res.Header().Set("Content-Type", "image/svg+xml")
+	_, _ = res.Write([]byte(svg))
+}
+
+func apiEcologyHandler(res http.ResponseWriter, req *http.Request) {
+	kingdom := req.URL.Query().Get("kingdom")
+	worldMu.RLock()
+	species := worldmap.Bio.GetSpeciesSummaries(kingdom)
+	worldMu.RUnlock()
+	writeJSON(res, species)
+}
+
+func apiWarsHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	wars := append([]*civ2.War(nil), worldmap.Civ.Wars...)
+	worldMu.RUnlock()
+	writeJSON(res, wars)
+}
+
+func apiArtifactsHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	arts := append([]*civ2.Artifact(nil), worldmap.Civ.Artifacts...)
+	worldMu.RUnlock()
+	writeJSON(res, arts)
+}
+
+func apiMagicHandler(res http.ResponseWriter, req *http.Request) {
+	type nexusDTO struct {
+		RegionID int     `json:"region_id"`
+		Lat      float64 `json:"lat"`
+		Lon      float64 `json:"lon"`
+		Strength float64 `json:"strength"`
+	}
+	worldMu.RLock()
+	nexRegs := worldmap.Geo.GetLeyNexuses(0.68, 10)
+	nexuses := make([]nexusDTO, 0, len(nexRegs))
+	for _, r := range nexRegs {
+		nexuses = append(nexuses, nexusDTO{
+			RegionID: r,
+			Lat:      worldmap.Geo.LatLon[r][0],
+			Lon:      worldmap.Geo.LatLon[r][1],
+			Strength: worldmap.Geo.LeyIntensity[r],
+		})
+	}
+	payload := map[string]any{
+		"magic_level":   worldmap.Civ.MagicLevel.String(),
+		"ley_nexuses":   nexuses,
+		"arcane_orders": worldmap.Civ.ArcaneOrders,
+		"mythic_beasts": worldmap.Civ.MythicThreats,
+		"wonders":       worldmap.Civ.Wonders,
+		"trade_leagues": worldmap.Civ.TradeLeagues,
+	}
+	worldMu.RUnlock()
+	writeJSON(res, payload)
+}
+
+func apiIntrigueHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	payload := map[string]any{
+		"courts":  worldmap.Civ.GetCourtSummaries(25),
+		"schemes": append([]*civ2.Scheme(nil), worldmap.Civ.Schemes...),
+		"secrets": append([]*civ2.Secret(nil), worldmap.Civ.Secrets...),
+		"hooks":   append([]*civ2.Hook(nil), worldmap.Civ.Hooks...),
+		"rumors":  append([]*civ2.Rumor(nil), worldmap.Civ.Rumors...),
+	}
+	worldMu.RUnlock()
+	writeJSON(res, payload)
 }

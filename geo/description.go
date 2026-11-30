@@ -1,7 +1,10 @@
 package geo
 
 import (
+	"fmt"
+	"math"
 	"math/rand"
+	"strings"
 
 	"github.com/Flokey82/genbiome"
 )
@@ -82,6 +85,176 @@ func (m *Geo) GenerateRegPropertyDescription(p RegProperty) string {
 	return str
 }
 
+// GenerateClimateAndWeatherDescription produces evocative prose describing a
+// region's long-term climate (temperature, ocean currents, rainfall, cloud cover,
+// sunlight, prevailing winds) and current live weather conditions (droughts,
+// active cyclones/blizzards/storms, and harvest outlook).
+func (m *Geo) GenerateClimateAndWeatherDescription(r int) string {
+	if r < 0 || r >= m.SphereMesh.NumRegions {
+		return ""
+	}
+	var parts []string
+
+	// 1. Temperature & Ocean Current Moderation
+	temp := m.GetRegTemperature(r)
+	var tempPhrase string
+	switch {
+	case temp < -5:
+		tempPhrase = fmt.Sprintf("Bitter polar cold grips the land (avg %.1f°C)", temp)
+	case temp < 4.5:
+		tempPhrase = fmt.Sprintf("Long, frost-bitten winters dominate the year (avg %.1f°C)", temp)
+	case temp < 12:
+		tempPhrase = fmt.Sprintf("Crisp, cool seasons roll across the region (avg %.1f°C)", temp)
+	case temp < 20:
+		tempPhrase = fmt.Sprintf("Mild temperate air graces the countryside (avg %.1f°C)", temp)
+	case temp < 27:
+		tempPhrase = fmt.Sprintf("Warm, balmy air lingers across the land (avg %.1f°C)", temp)
+	default:
+		tempPhrase = fmt.Sprintf("Sweltering tropical heat endures year-round (avg %.1f°C)", temp)
+	}
+	if r < len(m.TempAnomaly) {
+		anom := m.TempAnomaly[r]
+		if anom >= 2.0 {
+			tempPhrase += ", noticeably warmed by a nearby ocean current"
+		} else if anom <= -2.0 {
+			tempPhrase += ", chilled by a cold offshore current"
+		}
+	}
+	parts = append(parts, tempPhrase+".")
+
+	// 2. Cloud Cover, Sunlight & Rainfall
+	maxRain := m.Rainfall.Max
+	if maxRain <= 0 {
+		maxRain = 1
+	}
+	rainFrac := m.Rainfall.Values[r] / maxRain
+	cloud := 0.5
+	if r < len(m.CloudCover) {
+		cloud = m.CloudCover[r]
+	}
+	sun := 0.5
+	if r < len(m.EffectiveSunlight) {
+		sun = m.EffectiveSunlight[r]
+	}
+	switch {
+	case cloud > 0.65 || sun < 0.38:
+		parts = append(parts, "Brooding clouds cloak the sky much of the year, lending a dim, mist-shrouded mood.")
+	case sun > 0.72 && rainFrac < 0.25:
+		parts = append(parts, "Relentless, cloudless sun bakes the open ground under dazzling skies.")
+	case rainFrac > 0.62:
+		parts = append(parts, "Heavy seasonal downpours drench the valleys and swell the rivers.")
+	case rainFrac < 0.16:
+		parts = append(parts, "Rain is a rare blessing here, leaving the air dry and crystalline.")
+	default:
+		parts = append(parts, "Bright sun and passing rainclouds trade places across balanced seasons.")
+	}
+
+	// 3. Prevailing Wind Direction & Strength
+	if r < len(m.RegionToWindVec) {
+		wv := m.RegionToWindVec[r]
+		spd := math.Hypot(wv[0], wv[1])
+		if spd > 0.05 {
+			dir := cardinalFromVector(wv[0], wv[1])
+			strength := "steady"
+			if spd > 0.65 {
+				strength = "fierce"
+			} else if spd < 0.22 {
+				strength = "gentle"
+			}
+			parts = append(parts, fmt.Sprintf("Prevailing winds blow as %s %s breezes.", strength, dir))
+		}
+	}
+
+	// 4. Live Synoptic Weather Conditions (current clouds, droughts, nearby storms)
+	liveCloud := m.GetLiveCloudCover(r)
+	drought := m.GetDroughtSeverity(r)
+	yieldMult := m.GetHarvestMultiplier(r)
+
+	var liveNotes []string
+	if m.Weather != nil && r < len(m.LatLon) {
+		lat, lon := m.LatLon[r][0], m.LatLon[r][1]
+		for _, st := range m.Weather.Storms {
+			dLon := lon - st.Lon
+			for dLon > 180 {
+				dLon -= 360
+			}
+			for dLon < -180 {
+				dLon += 360
+			}
+			dist := math.Hypot(lat-st.Lat, dLon*math.Max(0.2, math.Cos(lat*math.Pi/180)))
+			if dist <= st.RadiusDeg*1.35 {
+				switch st.Kind {
+				case StormTropicalCyclone:
+					liveNotes = append(liveNotes, fmt.Sprintf("Category %d Cyclone %s is churning across the region", st.Category, st.Name))
+				case StormBlizzard:
+					liveNotes = append(liveNotes, fmt.Sprintf("Blizzard %s is howling over the snowbound roads", st.Name))
+				default:
+					liveNotes = append(liveNotes, fmt.Sprintf("Storm %s is lashing the area with rain and squalls", st.Name))
+				}
+				break
+			}
+		}
+	}
+	if drought >= 0.45 {
+		liveNotes = append(liveNotes, fmt.Sprintf("a severe drought parches the fields (harvest yield %.0f%%)", yieldMult*100))
+	} else if drought >= 0.22 {
+		liveNotes = append(liveNotes, fmt.Sprintf("dry spells weigh on local crops (harvest yield %.0f%%)", yieldMult*100))
+	} else if len(liveNotes) == 0 {
+		switch {
+		case liveCloud > 0.72:
+			liveNotes = append(liveNotes, "overcast skies hang heavy overhead")
+		case liveCloud < 0.25:
+			liveNotes = append(liveNotes, "skies are crisp and clear")
+		default:
+			liveNotes = append(liveNotes, "scattered clouds drift overhead")
+		}
+	}
+	if len(liveNotes) > 0 {
+		parts = append(parts, "Current weather: "+strings.Join(liveNotes, "; ")+".")
+	}
+
+	return strings.Join(parts, " ")
+}
+
+// WeatherAtmospherePhrase returns a concise atmospheric clause (e.g. "rain-drenched",
+// "sun-baked", "frost-bitten") for storytelling prose.
+func (m *Geo) WeatherAtmospherePhrase(r int) string {
+	if r < 0 || r >= m.SphereMesh.NumRegions {
+		return "changing"
+	}
+	temp := m.GetRegTemperature(r)
+	cloud := 0.5
+	if r < len(m.CloudCover) {
+		cloud = m.CloudCover[r]
+	}
+	drought := m.GetDroughtSeverity(r)
+	switch {
+	case drought >= 0.45:
+		return "drought-parched"
+	case temp < 2:
+		return "frost-bitten"
+	case temp > 24 && cloud < 0.35:
+		return "sun-baked"
+	case cloud > 0.65:
+		return "mist-shrouded, rain-swept"
+	case temp > 20 && cloud >= 0.45:
+		return "monsoon-drenched"
+	default:
+		return "wind-swept"
+	}
+}
+
+func cardinalFromVector(dx, dy float64) string {
+	// Direction wind blows FROM (meteorological convention) or general axis.
+	angle := math.Atan2(dy, dx) * 180 / math.Pi
+	if angle < 0 {
+		angle += 360
+	}
+	dirs := []string{"westerly", "southwesterly", "southerly", "southeasterly", "easterly", "northeasterly", "northerly", "northwesterly"}
+	idx := int(math.Round(angle/45.0)) % 8
+	return dirs[idx]
+}
+
 type BiomeDescription struct {
 	Adjectives []string
 	Nouns      []string
@@ -92,51 +265,55 @@ type BiomeDescription struct {
 }
 
 func GenerateFlavorText(desc BiomeDescription) string {
-	text := "The " + desc.Adjectives[rand.Intn(len(desc.Adjectives))] + " " + desc.Nouns[rand.Intn(len(desc.Nouns))] + " stretches out as far as the eye can see.\n"
+	return generateFlavorTextWithRand(desc, rand.New(rand.NewSource(1)))
+}
+
+func generateFlavorTextWithRand(desc BiomeDescription, rng *rand.Rand) string {
+	text := "The " + desc.Adjectives[rng.Intn(len(desc.Adjectives))] + " " + desc.Nouns[rng.Intn(len(desc.Nouns))] + " stretches out as far as the eye can see.\n"
 	if len(desc.Part1) > 0 {
-		text += desc.Part1[rand.Intn(len(desc.Part1))] + " \n"
+		text += desc.Part1[rng.Intn(len(desc.Part1))] + " \n"
 	}
 	if len(desc.Part2) > 0 {
-		text += desc.Part2[rand.Intn(len(desc.Part2))] + " \n"
+		text += desc.Part2[rng.Intn(len(desc.Part2))] + " \n"
 	}
 	if len(desc.Part3) > 0 {
-		text += desc.Part3[rand.Intn(len(desc.Part3))] + " \n"
+		text += desc.Part3[rng.Intn(len(desc.Part3))] + " \n"
 	}
 	if len(desc.Part4) > 0 {
-		text += desc.Part4[rand.Intn(len(desc.Part4))] + " \n"
+		text += desc.Part4[rng.Intn(len(desc.Part4))] + " \n"
 	}
 	return text
 }
 
 func GenerateFlavorTextForBiome(seed int64, biome int) string {
-	rand.Seed(seed)
+	rng := rand.New(rand.NewSource(seed))
 	switch biome {
 	case genbiome.WhittakerModBiomeSubtropicalDesert:
-		return GenerateFlavorText(desertDescription)
+		return generateFlavorTextWithRand(desertDescription, rng)
 	case genbiome.WhittakerModBiomeColdDesert:
-		return GenerateFlavorText(coldDesertDescription)
+		return generateFlavorTextWithRand(coldDesertDescription, rng)
 	case genbiome.WhittakerModBiomeTropicalRainforest:
-		return GenerateFlavorText(tropicalRainforestDescription)
+		return generateFlavorTextWithRand(tropicalRainforestDescription, rng)
 	case genbiome.WhittakerModBiomeTropicalSeasonalForest:
-		return GenerateFlavorText(tropicalSeasonalForestDescription)
+		return generateFlavorTextWithRand(tropicalSeasonalForestDescription, rng)
 	case genbiome.WhittakerModBiomeTemperateRainforest:
-		return GenerateFlavorText(temperateRainforestDescription)
+		return generateFlavorTextWithRand(temperateRainforestDescription, rng)
 	case genbiome.WhittakerModBiomeTemperateSeasonalForest:
-		return GenerateFlavorText(temperateSeasonalForestDescription)
+		return generateFlavorTextWithRand(temperateSeasonalForestDescription, rng)
 	case genbiome.WhittakerModBiomeWoodlandShrubland:
-		return GenerateFlavorText(shrublandDescription)
+		return generateFlavorTextWithRand(shrublandDescription, rng)
 	case genbiome.WhittakerModBiomeBorealForestTaiga:
-		return GenerateFlavorText(borealForestDescription)
+		return generateFlavorTextWithRand(borealForestDescription, rng)
 	case genbiome.WhittakerModBiomeTundra:
-		return GenerateFlavorText(tundraDescription)
+		return generateFlavorTextWithRand(tundraDescription, rng)
 	case genbiome.WhittakerModBiomeHotSwamp:
-		return GenerateFlavorText(hotSwampDescription)
+		return generateFlavorTextWithRand(hotSwampDescription, rng)
 	case genbiome.WhittakerModBiomeWetlands:
-		return GenerateFlavorText(temperateWetlandDescription)
+		return generateFlavorTextWithRand(temperateWetlandDescription, rng)
 	case genbiome.WhittakerModBiomeSavannah:
-		return GenerateFlavorText(savannahDescription)
+		return generateFlavorTextWithRand(savannahDescription, rng)
 	case genbiome.WhittakerModBiomeSnow:
-		return GenerateFlavorText(snowDescription)
+		return generateFlavorTextWithRand(snowDescription, rng)
 	default:
 		return "The " + genbiome.WhittakerModBiomeToString(biome) + " stretches out as far as the eye can see."
 	}

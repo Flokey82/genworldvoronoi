@@ -9,7 +9,7 @@ type BioConfig struct {
 // NewBioConfig returns a new config for biology generation.
 func NewBioConfig() *BioConfig {
 	return &BioConfig{
-		EnableRandomSpecies: false,
-		NumSpecies:          100,
+		EnableRandomSpecies: true,
+		NumSpecies:          76,
 	}
 }

@@ -1,11 +1,10 @@
 package civ2
 
 import (
-	"fmt"
 	"math"
+	"math/rand"
 
 	"github.com/Flokey82/genetics/geneticshuman"
-	"math/rand"
 )
 
 // Military tracks the military strength and state of an entity.
@@ -103,7 +102,7 @@ func (m *Civ) resolveCombat(attacker, defender peopleThing) bool {
 	attStrength := aMil.Power * (0.8 + 0.4*rand.Float64())
 	defStrength := dMil.Power * defenseBonus * (0.8 + 0.4*rand.Float64())
 
-	// History logging
+	// History logging & Named Battles with Commander Duels / Betrayals / Last Stands.
 	if attStrength > defStrength {
 		// Attacker wins
 		lossesA := aMil.Power * 0.1
@@ -113,9 +112,9 @@ func (m *Civ) resolveCombat(attacker, defender peopleThing) bool {
 
 		// Looting: Transfer some resources
 		m.loot(attacker, defender, 0.2)
-		
-		m.History.AddEvent("combat", fmt.Sprintf("%s won a battle against %s.", attacker.String(), defender.String()), attacker.Ref())
-		m.History.AddEvent("combat", fmt.Sprintf("%s lost a battle against %s.", defender.String(), attacker.String()), defender.Ref())
+
+		casualties := max(15, int((lossesA+lossesD)*12.0))
+		m.resolveNamedBattle(attacker, defender, true, casualties)
 		return true
 	} else {
 		// Defender wins
@@ -124,8 +123,8 @@ func (m *Civ) resolveCombat(attacker, defender peopleThing) bool {
 		aMil.Power -= lossesA
 		dMil.Power -= lossesD
 
-		m.History.AddEvent("combat", fmt.Sprintf("%s failed an attack on %s.", attacker.String(), defender.String()), attacker.Ref())
-		m.History.AddEvent("combat", fmt.Sprintf("%s successfully defended against %s.", defender.String(), attacker.String()), defender.Ref())
+		casualties := max(15, int((lossesA+lossesD)*12.0))
+		m.resolveNamedBattle(attacker, defender, false, casualties)
 		return false
 	}
 }

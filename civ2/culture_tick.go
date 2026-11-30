@@ -9,26 +9,39 @@ func (m *Civ) tickCultures(nDays int) {
 	// Clean up the cultures.
 	m.Cultures.Clean()
 
-	// Clear the culture locations.
-	m.Cultures.ResetRegions()
-
-	// Gather seeds (where population centers are).
-	seeds := make([]int, 0, len(m.Cultures.Objects))
-	for _, c := range m.Cultures.Objects {
-		seeds = append(seeds, c.ID)
+	// Re-expand culture territories when culture count changes or every 5 years
+	// (avoids redundant O(N log N) Dijkstra flood-fills every single year).
+	curYear := m.Geo.Calendar.GetYear()
+	if m.lastCultCount != len(m.Cultures.Objects) || curYear-m.lastCultExpYr >= 5 || m.lastCultExpYr == 0 {
+		m.Cultures.ResetRegions()
+		seeds := make([]int, 0, len(m.Cultures.Objects))
+		for _, c := range m.Cultures.Objects {
+			seeds = append(seeds, c.ID)
+		}
+		m.expandCultures(seeds)
+		m.lastCultExpYr = curYear
+		m.lastCultCount = len(m.Cultures.Objects)
 	}
+	m.refreshAllCultureMaterials()
 
-	// Expand cultures.
-	m.expandCultures(seeds)
-
-	// Aggregate region stats for all cultures in a single O(NumRegions) pass.
+	// Aggregate region stats and region lists for all cultures in a single O(NumRegions) pass.
 	allStats := m.getAllCultureRegionStats()
+	regByCult := make(map[int][]int, len(m.Cultures.Objects))
+	for r, cid := range m.Cultures.Regions {
+		if cid >= 0 {
+			regByCult[cid] = append(regByCult[cid], r)
+		}
+	}
 	for _, c := range m.Cultures.Objects {
 		stats := allStats[c.GetID()]
 		if stats == nil {
 			stats = &regionStats{numResourceType: make(map[geo.ResourceType]int)}
 		}
 		m.developSkills(c, stats, nDays)
+		m.evolveCultureIdentity(c, stats, regByCult[c.GetID()])
+		if c.Architecture != nil {
+			c.Architecture.UpgradeEraForSkills(c)
+		}
 	}
 }
 

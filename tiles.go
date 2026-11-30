@@ -1239,7 +1239,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f.SetProperty("biome", genbiome.WhittakerModBiomeToString(biomeFunc(s.ID))+
 			fmt.Sprintf(" (%.1f°C, %.1fdm, %.1fm)", temperature, precip, elev))
 		f.SetProperty("coordinates", fmt.Sprintf("lat %.2f, lon %.2f", sLat, sLon))
-		//f.SetProperty("flavortext", m.GenerateCityFlavorText(s, regPropertyFunc(s.ID)))
+		f.SetProperty("flavortext", m.GenerateCityFlavorText(s))
 
 		var sName string
 		for _, sp := range m.Species.GetAt(s.ID) {

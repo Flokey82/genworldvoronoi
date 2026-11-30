@@ -53,11 +53,13 @@ func (b *Bio) GenerateBiology() {
 	b.placeAllSpecies(KingdomFlora)
 	b.placeAllSpecies(KingdomFauna)
 	b.placeAllSpecies(KingdomFungi)
+	b.enrichPredefinedSpeciesTraits()
 
 	if b.EnableRandomSpecies {
-		b.genNRandomSpecies(b.NumSpecies)
+		b.GenerateProceduralEcology(b.NumSpecies)
 	}
 	b.expandSpecies()
+	b.computeSpeciesHabitatCounts()
 	b.indexSpeciesFamilies()
 }
 

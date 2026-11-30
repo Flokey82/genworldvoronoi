@@ -1,6 +1,9 @@
 package civ2
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/Flokey82/genworldvoronoi/geo"
 )
 
@@ -10,44 +13,108 @@ const (
 	minPopVillage = 100
 )
 
-// GenerateCityFlavorText generates a flavor text for a city or settlement.
+// GenerateCityFlavorText generates rich, living flavor text for a city or settlement
+// combining terrain, climate, live local weather conditions, vernacular architecture,
+// traditional clothing & dyes, local cuisine & beverages, procedural wildlife/fungi,
+// and landmarks/magic.
 func (m *Civ) GenerateCityFlavorText(c peopleThing) string {
-	id := c.GetID()
-	p := m.GetRegPropertyFunc()(id)
+	regionID := c.GetRegionID()
+	p := m.GetRegPropertyFunc()(regionID)
 	pop := c.GetPopulation()
-	
-	str := c.String() + " is a "
+	name := entityCleanName(c)
+
+	var b strings.Builder
+	b.WriteString(name + " is a ")
 	if pop == 0 {
-		str += "deserted "
-		str += "settlement"
+		b.WriteString("deserted settlement")
 	} else if pop < minPopVillage {
-		str += "small village"
+		b.WriteString("small village")
 	} else if pop < minPopTown {
-		str += "small town"
+		b.WriteString("small town")
 	} else if pop < minPopCity {
-		str += "large town"
+		b.WriteString("large town")
 	} else {
-		str += "large city"
+		b.WriteString("large city")
 	}
-	
+
 	if p.IsValley && p.DistanceToCoast > 3 {
-		str += " in a valley"
+		b.WriteString(" nestled in a valley")
 	} else if p.Steepness > 0.5 {
 		if p.Elevation > 0.5 {
-			str += " on a mountain"
+			b.WriteString(" perched high on a mountain")
 		} else if p.DistanceToCoast <= 1 {
-			str += " on a coastal cliff"
+			b.WriteString(" perched atop a coastal cliff")
 		} else {
-			str += " on a hillside"
+			b.WriteString(" terraced along a hillside")
 		}
 	} else if p.DistanceToCoast <= 1 {
-		str += " on the coast"
+		b.WriteString(" along the coast")
 	}
-	str += ".\n"
+	b.WriteString(".\n\n")
 
-	// Generate some flavor text describing the region from geo.
-	str += m.GenerateRegPropertyDescription(p)
+	// 1. Climate, ocean currents, sunlight/clouds, winds, and live weather conditions.
+	if clim := m.GenerateClimateAndWeatherDescription(regionID); clim != "" {
+		b.WriteString(clim + "\n\n")
+	}
 
-	// ... and finally add some flavor text for the biome.
-	return str + geo.GenerateFlavorTextForBiome(int64(id), p.Biome)
+	// 2. Vernacular material culture (architecture, clothing & natural dyes, cuisine & drinks).
+	if cult := c.GetCulture(); cult != nil {
+		var cultBits []string
+		if cult.Architecture != nil {
+			cultBits = append(cultBits, fmt.Sprintf("Its skyline is shaped by %s (%s %s style), built of %s resting on %s.",
+				cult.Architecture.ShortPhrase(), cult.Architecture.Era, cult.Architecture.Climate,
+				cult.Architecture.PrimaryWall, cult.Architecture.FoundationType))
+		}
+		if cult.Attire != nil {
+			cultBits = append(cultBits, fmt.Sprintf("Locals wear %s, while nobles favor %s.",
+				cult.Attire.EverydayDress, cult.Attire.NobleRegalia))
+		}
+		if cult.Cuisine != nil {
+			cultBits = append(cultBits, fmt.Sprintf("Hearths and taverns carry the aroma of %s served alongside %s.",
+				cult.Cuisine.FeastDish(), cult.Cuisine.SignatureDrinkName()))
+		}
+		if len(cultBits) > 0 {
+			b.WriteString(strings.Join(cultBits, " ") + "\n\n")
+		}
+	}
+
+	// 3. Local procedural flora, fauna & mushrooms from bio.
+	if m.Bio != nil {
+		eco := m.Bio.GetRegionalEcology([]int{regionID})
+		var notable []string
+		if len(eco.EdibleFungi) > 0 {
+			notable = append(notable, eco.EdibleFungi[0].Name)
+		}
+		if len(eco.Meats) > 0 {
+			notable = append(notable, eco.Meats[0].Name)
+		} else if len(eco.Seafood) > 0 {
+			notable = append(notable, eco.Seafood[0].Name)
+		}
+		if len(eco.Spices) > 0 {
+			notable = append(notable, eco.Spices[0].Name)
+		} else if len(eco.Fruits) > 0 {
+			notable = append(notable, eco.Fruits[0].Name)
+		}
+		if len(eco.ArcaneSpecies) > 0 && m.MagicLevel != MagicNone {
+			notable = append(notable, eco.ArcaneSpecies[0].Name)
+		}
+		if len(notable) > 0 {
+			b.WriteString("The surrounding wilds are known for " + strings.Join(notable, ", ") + ".\n\n")
+		}
+	}
+
+	// 4. Local Wonders, Trade Leagues, or Tectonic Ley resonance.
+	for _, w := range m.Wonders {
+		if w.CityID == regionID {
+			fmt.Fprintf(&b, "Landmark: %s — %s\n", w.Name, w.Description)
+		}
+	}
+	if m.MagicLevel != MagicNone && regionID >= 0 && regionID < len(m.LeyIntensity) && m.LeyIntensity[regionID] >= 0.62 {
+		b.WriteString("A palpable hum of tectonic ley energy lingers over the town.\n")
+	}
+
+	// 5. Regional terrain hazards & biome mood.
+	b.WriteString(m.GenerateRegPropertyDescription(p))
+	b.WriteString(geo.GenerateFlavorTextForBiome(int64(regionID), p.Biome))
+	return b.String()
 }

@@ -12,11 +12,101 @@ import (
 
 var artifactTextGen = genstory.NewTextGenerator(rand.New(rand.NewSource(time.Now().UnixNano())))
 
-// Artifact represents an artifact that can be found in the world.
+// ArtifactKind classifies masterworks and heirlooms.
+type ArtifactKind string
+
+const (
+	ArtifactKindSword    ArtifactKind = "Sword"
+	ArtifactKindCrown    ArtifactKind = "Crown"
+	ArtifactKindCloak    ArtifactKind = "Cloak"
+	ArtifactKindTapestry ArtifactKind = "Tapestry"
+	ArtifactKindGrimoire ArtifactKind = "Grimoire"
+	ArtifactKindStaff    ArtifactKind = "Staff"
+	ArtifactKindChalice  ArtifactKind = "Chalice"
+	ArtifactKindRing     ArtifactKind = "Ring"
+	ArtifactKindShipBell ArtifactKind = "Ship-Bell"
+	ArtifactKindRelic    ArtifactKind = "Relic"
+)
+
+// ArtifactOwnership records a single holder in an artifact's multi-generational provenance chain.
+type ArtifactOwnership struct {
+	OwnerID   int    `json:"owner_id"`
+	OwnerName string `json:"owner_name"`
+	Year      int64  `json:"year"`
+	How       string `json:"how"` // "forged", "inherited", "looted", "gifted", "reclaimed", "stolen"
+}
+
+// Artifact represents a named treasure, masterwork, or heirloom with historical provenance.
 type Artifact struct {
-	ID        int
-	Name      string // The name of the artifact
-	Condition *Condition
+	ID               int                 `json:"id"`
+	Name             string              `json:"name"`
+	Kind             ArtifactKind        `json:"kind,omitempty"`
+	Material         string              `json:"material,omitempty"`
+	CreatorID        int                 `json:"creator_id,omitempty"`
+	CreatorName      string              `json:"creator_name,omitempty"`
+	YearCreated      int64               `json:"year_created,omitempty"`
+	EngravingEventID int                 `json:"engraving_event_id,omitempty"`
+	EngravingText    string              `json:"engraving_text,omitempty"`
+	OwnerHistory     []ArtifactOwnership `json:"owner_history,omitempty"`
+	NotedDeeds       []string            `json:"noted_deeds,omitempty"`
+	ArcaneSchool     string              `json:"arcane_school,omitempty"`
+	CurseLevel       int                 `json:"curse_level,omitempty"`
+	Condition        *Condition          `json:"-"`
+}
+
+// createLegendaryArtifact registers a named masterwork or trophy artifact in Civ.Artifacts
+// with full provenance and engraving metadata.
+func (m *Civ) createLegendaryArtifact(creator *Person, kind ArtifactKind, name, material string, engravingEventID int, engravingText, arcaneSchool string) *Artifact {
+	year := m.Geo.Calendar.GetYear()
+	art := &Artifact{
+		ID:               m.getNextArtifactID(),
+		Name:             name,
+		Kind:             kind,
+		Material:         material,
+		YearCreated:      year,
+		EngravingEventID: engravingEventID,
+		EngravingText:    engravingText,
+		ArcaneSchool:     arcaneSchool,
+	}
+	if creator != nil {
+		art.CreatorID = creator.ID
+		art.CreatorName = creator.Name()
+		art.OwnerHistory = append(art.OwnerHistory, ArtifactOwnership{
+			OwnerID:   creator.ID,
+			OwnerName: creator.Name(),
+			Year:      year,
+			How:       "forged",
+		})
+	}
+	m.Artifacts = append(m.Artifacts, art)
+	return art
+}
+
+// transferArtifact moves an artifact between people (or records an initial transfer)
+// and appends to its historical provenance chain.
+func (m *Civ) transferArtifact(art *Artifact, from, to *Person, how, deed string) {
+	if art == nil || to == nil {
+		return
+	}
+	if from != nil {
+		filtered := from.Artifacts[:0]
+		for _, a := range from.Artifacts {
+			if a != art {
+				filtered = append(filtered, a)
+			}
+		}
+		from.Artifacts = filtered
+	}
+	to.Artifacts = append(to.Artifacts, art)
+	art.OwnerHistory = append(art.OwnerHistory, ArtifactOwnership{
+		OwnerID:   to.ID,
+		OwnerName: to.Name(),
+		Year:      m.Geo.Calendar.GetYear(),
+		How:       how,
+	})
+	if deed != "" {
+		art.NotedDeeds = append(art.NotedDeeds, deed)
+	}
 }
 
 // NewArtifact creates a new artifact.

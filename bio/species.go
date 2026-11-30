@@ -289,6 +289,7 @@ type Species struct {
 	Origin int // The region where the species originated, acts as a seed.
 	SpeciesProperties
 	SpeciesTolerances
+	SpeciesUseProfile
 }
 
 // GetID returns the species ID.

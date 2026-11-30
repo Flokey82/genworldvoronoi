@@ -60,6 +60,9 @@ type BaseObject struct {
 	EffectiveSunlight []float64 // Cloud-modulated annual insolation in [0, 1]
 	Weather           *WeatherState
 
+	// Tectonic ley line intensity in [0, 1] (populated for fantasy/magic layer)
+	LeyIntensity []float64
+
 	// Triangle stuff (purely derived from regions)
 	TriElevation []float64 // Triangle elevation
 	TriMoisture  []float64 // Triangle moisture
@@ -90,6 +93,7 @@ func newBaseObject(seed int64, mesh *spheremesh.SphereMesh) *BaseObject {
 		TempAnomaly:       make([]float64, mesh.NumRegions),
 		CloudCover:        make([]float64, mesh.NumRegions),
 		EffectiveSunlight: make([]float64, mesh.NumRegions),
+		LeyIntensity:      make([]float64, mesh.NumRegions),
 		Drainage:          make([]int, mesh.NumRegions),
 		Waterbodies:       make([]int, mesh.NumRegions),
 		WaterbodySize:     make(map[int]int),

@@ -186,11 +186,17 @@ func (p *Path) Next() int {
 
 // PeekDone returns true if the path is done after the next step.
 func (p *Path) PeekDone() bool {
+	if p == nil {
+		return true
+	}
 	return p.Idx+1 >= len(p.Steps)
 }
 
 // Done returns true if the path is done.
 func (p *Path) Done() bool {
+	if p == nil {
+		return true
+	}
 	return p.Idx >= len(p.Steps)
 }
 

@@ -82,6 +82,97 @@ type Person struct {
 
 	// Artifacts
 	Artifacts []*Artifact
+
+	// Arcane & Emergent Drama
+	ArcaneTalent    float64   // [0..1] ley-touched affinity (heritable)
+	ArcaneSchool    string    // Dominant arcane school if ley-touched
+	Archetype       string    // Emergent role ("Champion", "Tyrant", "Archmage", "Merchant Prince", "Martyr", "Avenger", "Master Artisan")
+	Vows            []*Vow    // Personal quests, grudges, forbidden loves, masterwork fey moods
+	Stress          float64   // [0..100] psychological pressure; >=100 triggers trait-driven Mental Break
+	Education       string    // Adult education focus ("Diplomacy", "Martial", "Intrigue", "Stewardship", "Learning", "Arcane")
+	TutorID         int       // Assigned childhood tutor/mentor ID
+	TutorName       string    // Assigned childhood tutor/mentor name
+	CourtRole       CourtRole // Active court/council role if serving a ruler
+	CourtEntity     string    // Name of the realm/tribe/city whose court they serve
+	UpbringingNotes []string  // Formative childhood, parenting & tutoring milestones
+	upbringingStage int       // Tracks completed developmental milestones (ages 7, 11, 15, 18)
+}
+
+// VowKind classifies a person's driving personal arc.
+type VowKind string
+
+const (
+	VowVengeance       VowKind = "Vengeance"
+	VowProtectHome     VowKind = "Protect Home"
+	VowReclaimHeirloom VowKind = "Reclaim Heirloom"
+	VowBreakCurse      VowKind = "Break Curse"
+	VowForbiddenLove   VowKind = "Forbidden Love"
+	VowMasterwork      VowKind = "Fey Masterwork"
+	VowSeizePower      VowKind = "Seize Power"
+)
+
+// Vow tracks an individual's personal motivation, target, causal origin, and resolution.
+type Vow struct {
+	Kind         VowKind         `json:"kind"`
+	TargetRef    ObjectReference `json:"target_ref"`
+	TargetName   string          `json:"target_name"`
+	Description  string          `json:"description"`
+	SwornYear    int64           `json:"sworn_year"`
+	ResolvedYear int64           `json:"resolved_year,omitempty"`
+	CauseEventID int             `json:"cause_event_id,omitempty"`
+	Fulfilled    bool            `json:"fulfilled,omitempty"`
+	Failed       bool            `json:"failed,omitempty"`
+}
+
+// triggerBereavementVows causes surviving children or spouse of a slain person to swear
+// a Vow of Vengeance linked directly to causeEventID.
+func (m *Civ) triggerBereavementVows(victim *Person, killerRef ObjectReference, killerName string, causeEventID int) {
+	if victim == nil {
+		return
+	}
+	year := m.Geo.Calendar.GetYear()
+	candidates := make([]*Person, 0, len(victim.Children)+1)
+	if victim.Spouse != nil && !victim.Spouse.Dead() {
+		candidates = append(candidates, victim.Spouse)
+	}
+	for _, ch := range victim.Children {
+		if ch != nil && !ch.Dead() && ch.Age >= 10 {
+			candidates = append(candidates, ch)
+		}
+	}
+	for _, avenger := range candidates {
+		// Avoid duplicate vengeance vows against the same killer.
+		dup := false
+		for _, v := range avenger.Vows {
+			if v.Kind == VowVengeance && v.TargetRef == killerRef {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		vow := &Vow{
+			Kind:         VowVengeance,
+			TargetRef:    killerRef,
+			TargetName:   killerName,
+			Description:  fmt.Sprintf("Swore to avenge %s against %s", victim.Name(), killerName),
+			SwornYear:    year,
+			CauseEventID: causeEventID,
+		}
+		avenger.Vows = append(avenger.Vows, vow)
+		m.History.AddCausalEvent("vow",
+			fmt.Sprintf("%s swore a solemn Vow of Vengeance against %s for the death of %s.",
+				avenger.Name(), killerName, victim.Name()),
+			avenger.Ref(), EventMeta{
+				Participants: []ObjectReference{avenger.Ref(), victim.Ref(), killerRef},
+				RegionID:     avenger.Region,
+				CauseEventID: causeEventID,
+				Tags:         []string{"vow", "vengeance", "tragic"},
+				DramaWeight:  7.0,
+			})
+		break // One primary avenger keeps narratives focused!
+	}
 }
 
 func (p *Person) GetID() int {
@@ -146,6 +237,15 @@ func (p *Person) removeArtifact(m *Civ, a *Artifact) {
 func (p *Person) transferArtifact(m *Civ, a *Artifact, to *Person) {
 	p.removeArtifact(m, a)
 	to.addArtifact(m, a)
+	if a != nil && to != nil && m != nil {
+		a.OwnerHistory = append(a.OwnerHistory, ArtifactOwnership{
+			OwnerID:   to.ID,
+			OwnerName: to.Name(),
+			Year:      m.Geo.Calendar.GetYear(),
+			How:       "inherited",
+		})
+		m.Archive.RecordPerson(to)
+	}
 }
 
 func (p *Person) compare(other *Person) float64 {
@@ -297,6 +397,7 @@ func (m *Civ) newRandomPersonAt(r int, culture *Culture, gender Gender, parent *
 			p.Father = parent
 		}
 		parent.Children = append(parent.Children, p)
+		m.awakenPersonArcaneTalent(p)
 	}
 
 	m.People = append(m.People, p)

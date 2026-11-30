@@ -11,6 +11,8 @@ import (
 	"github.com/Flokey82/go_gens/genlanguage"
 )
 
+const maxTrackedLivingPeople = 650
+
 func (m *Civ) tickPeople(nDays int) {
 	// Snapshot slice length so newborns appended during tickPerson aren't double-ticked.
 	initialCount := len(m.People)
@@ -48,6 +50,16 @@ func (m *Civ) tickPerson(p *Person, nDays int) *Person {
 		return nil
 	}
 
+	// Formative childhood upbringing, parenting (mirror vs. rejection) & tutoring (ages 4-18).
+	if p.Age >= 4 && p.Age <= ageOfAdulthood {
+		m.tickUpbringing(p)
+	}
+
+	// Organic marriage & childbirth for notable lineages (bounded to maxTrackedLivingPeople).
+	if len(m.People) < maxTrackedLivingPeople {
+		m.tickPersonFamily(p)
+	}
+
 	// Periodically log notable nemesis rivalries without spamming History every tick.
 	if m.Rand.Intn(50) == 0 {
 		if nemesis := p.Opinions.GetNemesis(); nemesis != nil {
@@ -59,6 +71,37 @@ func (m *Civ) tickPerson(p *Person, nDays int) *Person {
 	m.tickAction(p, nDays)
 
 	return child
+}
+
+// tickPersonFamily pairs eligible single notables into marriages and triggers
+// Mendelian genetic pregnancies so dynasties and family trees grow organically.
+func (m *Civ) tickPersonFamily(p *Person) {
+	// 1. Marriage between compatible, unrelated notables in the same region or culture.
+	if p.isEligibleSingle() && p.Age <= 48 && m.Rand.Float64() < 0.10 {
+		for _, other := range m.People {
+			if other == p || other.Dead() || !other.isEligibleSingle() || other.Age > 48 {
+				continue
+			}
+			if other.Gender() == p.Gender() || isRelated(p, other) {
+				continue
+			}
+			sameRegion := other.Region == p.Region
+			sameCulture := p.Culture != nil && other.Culture != nil && p.Culture.ID == other.Culture.ID
+			if !sameRegion && !sameCulture {
+				continue
+			}
+			p.Spouse = other
+			other.Spouse = p
+			m.Archive.RecordPerson(p)
+			m.Archive.RecordPerson(other)
+			break
+		}
+	}
+
+	// 2. Pregnancy for married women of childbearing age (capped at 3 children per mother).
+	if p.canBePregnant() && p.isOfChildbearingAge() && len(p.Children) < 3 && m.Rand.Float64() < 0.16 {
+		p.newPersonPregnancy(m.getNextPersonID(), p.Spouse)
+	}
 }
 
 func (m *Civ) tickPersonAge(p *Person, nDays int) {
@@ -150,7 +193,7 @@ func (m *Civ) handleInheritance(p *Person) {
 	for len(remainingArtifacts) > 0 {
 		for _, r := range relatives {
 			if len(remainingArtifacts) == 0 {
-				return
+				break
 			}
 			// Transfer artifacts.
 			p.transferArtifact(m, remainingArtifacts[0], r.p)
@@ -162,11 +205,14 @@ func (m *Civ) handleInheritance(p *Person) {
 	for p.Gold > CurrencyCopper {
 		for _, r := range relatives {
 			if p.Gold <= CurrencyCopper {
-				return
+				break
 			}
 			// Transfer gold, make sure we round down to the nearest copper.
 			amount := p.Gold * rand.Float64()
 			amount = math.Floor(amount/CurrencyCopper)*CurrencyCopper + CurrencyCopper
+			if amount > p.Gold {
+				amount = p.Gold
+			}
 			p.Gold -= amount
 			r.p.Gold += amount
 		}
@@ -225,8 +271,17 @@ func (m *Civ) tickPersonPregnancy(p *Person, nDays int) *Person {
 	child.City = p.City
 	child.Culture = p.Culture
 	child.Region = p.Region
+	if child.City != nil {
+		child.City.People = append(child.City.People, child)
+	}
+	m.awakenPersonArcaneTalent(child)
 
 	m.People = append(m.People, child)
+	m.Archive.RecordPerson(child)
+	m.Archive.RecordPerson(p)
+	if p.Spouse != nil {
+		m.Archive.RecordPerson(p.Spouse)
+	}
 	return child
 }
 

@@ -514,6 +514,7 @@ func (f *FactionAction) Execute(e peopleThing, m *Civ, fac *Faction) {
 type GoverningPeople struct {
 	Leadership      *Faction
 	Factions        []*Faction
+	Court           *Court
 	Satisfaction    ClampedVal
 	SatisfactionAvg *RunningAverageLimit
 	Gold            int
