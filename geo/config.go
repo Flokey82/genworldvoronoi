@@ -15,6 +15,7 @@ type GeoConfig struct {
 	UseEarth                bool    // Use simplified Earth topography instead of procedural plate tectonics
 	EarthTopoPath           string  // Optional equirectangular topography PNG/JPEG (e.g. NASA GEBCO)
 	EarthBathyPath          string  // Optional equirectangular bathymetry PNG/JPEG paired with EarthTopoPath
+	EnableIceAge            bool    // Run Pleistocene Ice Age glacial carving, fjords, moraines & isostasy on procedural worlds
 }
 
 // NewGeoConfig returns a new config for geography / geology / climate generation.
@@ -29,5 +30,6 @@ func NewGeoConfig() *GeoConfig {
 		NormalizeElevation:      true,
 		MultiplyNoise:           true,
 		Jitter:                  0.0,
+		EnableIceAge:            true,
 	}
 }

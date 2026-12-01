@@ -85,6 +85,28 @@ func (h *History) GetEvents(id int, t byte) []*Event {
 	return events
 }
 
+// GetLocationHistory returns all chronological events tied to a geographic location
+// (matching RegionID, or primary ID / participants for the city, settlement, or region at regionID).
+func (h *History) GetLocationHistory(regionID int) []*Event {
+	var events []*Event
+	for _, e := range h.Events {
+		matched := e.RegionID == regionID ||
+			(e.ID.ID == regionID && (e.ID.Type == ObjectTypeCity || e.ID.Type == ObjectTypeSettlement || e.ID.Type == ObjectTypeRegion))
+		if !matched {
+			for _, p := range e.Participants {
+				if p.ID == regionID && (p.Type == ObjectTypeCity || p.Type == ObjectTypeSettlement || p.Type == ObjectTypeRegion) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			events = append(events, e)
+		}
+	}
+	return events
+}
+
 // AddEvent adds an event to the history and returns a pointer to the event.
 func (h *History) AddEvent(t string, msg string, id ObjectReference) *Event {
 	return h.AddCausalEvent(t, msg, id, EventMeta{RegionID: -1})

@@ -2,7 +2,6 @@ package civ2
 
 import (
 	"container/heap"
-	"log"
 	"math"
 
 	"github.com/Flokey82/genworldvoronoi/geo"
@@ -15,8 +14,6 @@ func (m *Civ) tickEmpires(nDays int) {
 			continue
 		}
 
-		log.Printf("Empire %d: %s", e.ID, e.Name)
-
 		// Centralized economic tick.
 		m.tickEconomyBase(e, nDays)
 
@@ -27,8 +24,14 @@ func (m *Civ) tickEmpires(nDays int) {
 		m.tickLeadership(e, nDays)
 	}
 
-	// Perform territorial expansion organically.
-	m.recalcEmpiresTerritoriesBounded()
+	// Recalculate empire territories when empire count changes or every 10 years
+	// (avoids flooding 350k+ land regions every single year during century ticks).
+	curYear := m.Geo.Calendar.GetYear()
+	if m.lastEmpCount != len(m.Empires.Objects) || curYear-m.lastEmpExpYr >= 10 || m.lastEmpExpYr == 0 {
+		m.recalcEmpiresTerritoriesBounded()
+		m.lastEmpExpYr = curYear
+		m.lastEmpCount = len(m.Empires.Objects)
+	}
 }
 
 func (m *Civ) getCityScoreForMartial(c *City) float64 {
@@ -151,14 +154,37 @@ func (m *Civ) recalcEmpiresTerritoriesBounded() {
 	// maxInfluence maps e.ID to their max range
 	maxInfluence := make(map[int]float64)
 
+	// Precompute culture region counts in a single O(N) pass instead of scanning per empire.
+	cultCounts := make(map[int]int, len(m.Cultures.Objects))
+	for _, cID := range m.Cultures.Regions {
+		if cID >= 0 {
+			cultCounts[cID]++
+		}
+	}
+	resScale := math.Sqrt(float64(m.SphereMesh.NumRegions) / 10000.0)
+	if resScale < 1.0 {
+		resScale = 1.0
+	}
+
 	for _, e := range m.Empires.Objects {
 		if e.Capital == nil || e.Capital.Population == 0 {
 			continue
 		}
-		// Calculate max range based on martial score
-		influence := m.getCityScoreForMartial(e.Capital) / 100.0 // Tune this factor
-		if influence < 1.0 {
-			influence = 1.0
+		// Resolution-invariant bounded empire reach (~18..75 hops at 10k, scaling smoothly with sqrt(N)).
+		cultFrac := 1.0
+		if e.Capital.Culture != nil {
+			cultFrac = 1.0 + 4.0*float64(cultCounts[e.Capital.Culture.ID])/float64(max(1, m.SphereMesh.NumRegions))
+		}
+		martial := 1.0
+		if e.Capital.Culture != nil {
+			martial = math.Max(0.4, e.Capital.Culture.Type.Martialism())
+		}
+		influence := (14.0 + math.Sqrt(float64(e.Capital.Population))*0.45) * martial * cultFrac * resScale
+		if influence > 70.0*resScale {
+			influence = 70.0 * resScale
+		}
+		if influence < 4.0 {
+			influence = 4.0
 		}
 		maxInfluence[e.ID] = influence
 

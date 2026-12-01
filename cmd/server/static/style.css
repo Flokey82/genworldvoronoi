@@ -60,6 +60,25 @@ html, body {
   box-shadow: var(--shadow), inset 0 1px 0 rgba(242, 207, 132, 0.14);
   max-width: calc(100vw - 100px);
   white-space: nowrap;
+  overflow: hidden;
+}
+
+#hud-progress-track {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: rgba(216, 173, 90, 0.12);
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+#hud-progress-track.active { opacity: 1; }
+#hud-progress-bar {
+  height: 100%; width: 0%;
+  background: linear-gradient(90deg, #c9973e, #f7df99, #d8ad5a);
+  box-shadow: 0 0 8px rgba(247, 223, 153, 0.65);
+  transition: width 0.08s linear;
+}
+.hud-btn.busy, .btn.busy {
+  opacity: 0.85; border-color: var(--gold-bright); color: var(--gold-bright);
+  cursor: progress;
 }
 
 .hud-brand {
@@ -407,6 +426,50 @@ html, body {
   white-space: nowrap; text-shadow: 0 1px 4px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.8);
 }
 .text-labels.grey { opacity: 0.55; }
+
+/* Settlement Fate & Chronicle Timeline inside Inspector */
+.info-fate {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(127, 29, 29, 0.22);
+  border: 1px solid rgba(239, 100, 97, 0.36);
+  font-size: 0.77rem;
+  line-height: 1.4;
+  color: var(--ink-body);
+}
+.info-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-top: 4px;
+}
+.info-history-item {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.65);
+  border-left: 2px solid var(--gold);
+  font-size: 0.74rem;
+  line-height: 1.38;
+}
+.info-history-yr {
+  font-weight: 700;
+  color: var(--gold-bright);
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.info-history-type {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+.info-history-msg {
+  color: var(--ink-body);
+  margin-top: 2px;
+}
 .beat-pin {
   width: 24px; height: 24px; border-radius: 50%;
   background: #d8ad5a; color: #090d16; font-weight: 800; font-size: 11px;

@@ -8,7 +8,7 @@
   <!-- Leaflet & Vendor Styles -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.3/leaflet.css" />
   <link rel="stylesheet" href="vendor/leaflet-measure/leaflet-measure.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <div id="app">
@@ -47,6 +47,9 @@
         <button id="btn-legends" class="hud-btn primary" title="Open Grand World Atlas [L]">
           <i data-lucide="book-open"></i> World Atlas
         </button>
+      </div>
+      <div id="hud-progress-track" aria-hidden="true">
+        <div id="hud-progress-bar"></div>
       </div>
     </header>
 
@@ -181,7 +184,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet-hash/0.2.1/leaflet-hash.min.js"></script>
   <script src="vendor/leaflet-measure/leaflet-measure.js"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=5"></script>
   <script src="atlas.js?v=2"></script>
 </body>
 </html>

@@ -5,14 +5,13 @@ import (
 	"image/color"
 	"math"
 
-	"github.com/Flokey82/geoquad"
 	"github.com/llgcode/draw2d"
 	"github.com/llgcode/draw2d/draw2dimg"
 )
 
 const (
-	reliefPad  = 8
-	reliefSize = tileSize + reliefPad*2 // 272x272 padded grid for seamless tile-edge normals & 6px cast shadows
+	reliefPad  = 14
+	reliefSize = tileSize + reliefPad*2 // 284x284 padded grid for seamless coastline blur, normals & 6px cast shadows
 )
 
 // =============================================================================
@@ -189,13 +188,11 @@ func canopyCrowns3D(x, y, z float64, seed int32) float64 {
 			iy := iby + dy
 			for dx := int32(0); dx <= 1; dx++ {
 				ix := ibx + dx
-				h1 := hash3i(ix, iy, iz, seed)
-				h2 := hash3i(ix, iy, iz, seed^0x2c1b3c6d)
-				h3 := hash3i(ix, iy, iz, seed^0x5f356495)
-				// Jitter tree-crown center inside cell [0.15, 0.85]
-				jx := bx + float64(dx) + 0.15 + 0.70*float64(h1&0xffff)/65535.0
-				jy := cyBase + 0.15 + 0.70*float64(h2&0xffff)/65535.0
-				jz := czBase + 0.15 + 0.70*float64(h3&0xffff)/65535.0
+				h := hash3i(ix, iy, iz, seed)
+				// Extract 3 independent 10-bit jitter coordinates from a single 32-bit hash (3x faster!).
+				jx := bx + float64(dx) + 0.15 + 0.70*float64(h&1023)*(1.0/1023.0)
+				jy := cyBase + 0.15 + 0.70*float64((h>>10)&1023)*(1.0/1023.0)
+				jz := czBase + 0.15 + 0.70*float64((h>>20)&1023)*(1.0/1023.0)
 				ddx, ddy, ddz := x-jx, y-jy, z-jz
 				d2 := ddx*ddx + ddy*ddy + ddz*ddz
 				// Soft spherical tree-crown dome (radius ~0.72 cells so neighboring crowns overlap like real woodland!).
@@ -430,8 +427,20 @@ func isCategoricalDisplayMode(displayMode int) bool {
 // reliefSurface holds the rendered padded water & coverage masks for a tile so
 // overlays like rivers can clip strictly to the exact rendered coastline and lake shores.
 type reliefSurface struct {
+	ws        *reliefTileWorkspace
 	waterMask []uint8 // 0 = dry land, 1 = ocean, 2 = inland lake
 	covBuf    []uint8
+}
+
+// release returns the underlying pooled workspace buffers once tile overlays finish.
+func (rs *reliefSurface) release() {
+	if rs != nil && rs.ws != nil {
+		ws := rs.ws
+		rs.ws = nil
+		rs.waterMask = nil
+		rs.covBuf = nil
+		reliefWorkPool.Put(ws)
+	}
 }
 
 // isWaterPixel reports whether screen pixel (x, y) in [0..tileSize] lies over
@@ -467,41 +476,13 @@ func (m *Map) renderReliefTerrainTile(
 	la1Margin, lo1Margin, la2Margin, lo2Margin, lo1, lo2, dx, dy2 float64,
 	isLatLonInBounds func(lat, lon float64) bool,
 ) *reliefSurface {
-	// Collect all triangles covering this tile (including wrapped +/-180° antimeridian bands!).
-	qds := m.TriQuadTree.FindPointsInRect(geoquad.Rect{
-		MinLat: la1Margin,
-		MaxLat: la2Margin,
-		MinLon: math.Max(-180, lo1Margin),
-		MaxLon: math.Min(180, lo2Margin),
-	})
-	if lo1Margin < -180 {
-		extra := m.TriQuadTree.FindPointsInRect(geoquad.Rect{
-			MinLat: la1Margin,
-			MaxLat: la2Margin,
-			MinLon: lo1Margin + 360,
-			MaxLon: 180,
-		})
-		qds = append(qds, extra...)
-	}
-	if lo2Margin > 180 {
-		extra := m.TriQuadTree.FindPointsInRect(geoquad.Rect{
-			MinLat: la1Margin,
-			MaxLat: la2Margin,
-			MinLon: -180,
-			MaxLon: lo2Margin - 360,
-		})
-		qds = append(qds, extra...)
-	}
-	if len(qds) == 0 {
-		return nil
-	}
-
 	elevs := m.Elevation.GetValues()
 	moists := m.Moisture.GetValues()
 	maxMois := m.Moisture.Max
 	if maxMois <= 1e-6 {
 		maxMois = 1.0
 	}
+	invMaxMois := 1.0 / maxMois
 	maxElev := m.Elevation.Max
 	if maxElev <= 1e-6 {
 		maxElev = 1.0
@@ -511,344 +492,379 @@ func (m *Map) renderReliefTerrainTile(
 		minElev = -1.0
 	}
 
+	// Precompute exact per-row latitude and per-column longitude + trig once per tile!
+	var rowLat [reliefSize]float64
+	var colLon [reliefSize]float64
+	var colCosLon [reliefSize]float64
+	var colSinLon [reliefSize]float64
+	tOriginX := float64(xTile * tileSize)
+	tNorthY := float64((yTile + 1) * tileSize)
+	for py := 0; py < reliefSize; py++ {
+		lat, _ := merc256.PixelsToLatLon(tOriginX, tNorthY-(float64(py-reliefPad)+0.5), zoom)
+		rowLat[py] = lat
+	}
+	for px := 0; px < reliefSize; px++ {
+		_, lon := merc256.PixelsToLatLon(tOriginX+float64(px-reliefPad)+0.5, tNorthY, zoom)
+		colLon[px] = lon
+		lonRad := lon * math.Pi / 180.0
+		colCosLon[px] = math.Cos(lonRad)
+		colSinLon[px] = math.Sin(lonRad)
+	}
+
 	const N = reliefSize * reliefSize
-	posElevBuf := make([]float64, N)
-	negElevBuf := make([]float64, N)
-	landMaskBuf := make([]float64, N)
-	waterBuf := make([]float64, N)
-	tempBuf := make([]float64, N)
-	moistBuf := make([]float64, N)
-	rBuf := make([]float64, N)
-	gBuf := make([]float64, N)
-	bBuf := make([]float64, N)
-	covBuf := make([]uint8, N)
+	ws := acquireReliefWorkspace()
+	posElevBuf := ws.posElevBuf[:]
+	negElevBuf := ws.negElevBuf[:]
+	landMaskBuf := ws.landMaskBuf[:]
+	coastValBuf := ws.coastValBuf[:]
+	waterBuf := ws.waterBuf[:]
+	invPosCoast := 1.0 / math.Max(1e-4, 0.055*maxElev)
+	invNegCoast := 1.0 / math.Max(1e-4, 0.14*math.Abs(minElev))
+	tempBuf := ws.tempBuf[:]
+	moistBuf := ws.moistBuf[:]
+	rBuf := ws.rBuf[:]
+	gBuf := ws.gBuf[:]
+	bBuf := ws.bBuf[:]
+	covBuf := ws.covBuf[:]
 
 	categorical := isCategoricalDisplayMode(displayMode)
 	isDefault := displayMode == DisplayModeDefault
 
-	// Avoid huge per-tile map allocations on 1M+ region meshes at low zoom!
-	var regColorCache map[int][3]float64
-	if !isDefault {
-		capHint := len(qds)
-		if capHint > 16384 {
-			capHint = 16384
-		}
-		regColorCache = make(map[int][3]float64, capHint)
+	// Fast low-zoom path for high-resolution (80k..2M+) worlds in default terrain mode:
+	// Sample the pre-rasterized 2048x1024 equirectangular base atlas (<0.8ms) instead of
+	// rasterizing 250,000-700,000 sub-pixel triangles per tile!
+	usedBaseAtlas := false
+	if isDefault && zoom <= 3 && m.NumRegions >= 80000 {
+		atlas := m.getEquirectBaseAtlas()
+		atlas.sampleInto(ws, &rowLat, &colLon, drawLakes)
+		usedBaseAtlas = true
 	}
-	getRegRGB := func(regID int) [3]float64 {
-		if rgb, ok := regColorCache[regID]; ok {
+
+	if !usedBaseAtlas {
+		// Avoid huge per-tile map allocations on 1M+ region meshes at low zoom!
+		var regColorCache map[int][3]float64
+		if !isDefault {
+			regColorCache = make(map[int][3]float64, 4096)
+		}
+		getRegRGB := func(regID int) [3]float64 {
+			if rgb, ok := regColorCache[regID]; ok {
+				return rgb
+			}
+			c := colorFunc(regID, 1.0)
+			cr, cg, cb, _ := c.RGBA()
+			rgb := [3]float64{float64(cr >> 8), float64(cg >> 8), float64(cb >> 8)}
+			regColorCache[regID] = rgb
 			return rgb
 		}
-		c := colorFunc(regID, 1.0)
-		cr, cg, cb, _ := c.RGBA()
-		rgb := [3]float64{float64(cr >> 8), float64(cg >> 8), float64(cb >> 8)}
-		regColorCache[regID] = rgb
-		return rgb
-	}
 
-	worldPx := float64(sizeFromZoom(zoom))
-	tileCenterLon := 0.5 * (lo1 + lo2)
-	outR := make([]int, 0, 3)
-	// Deduplication is only needed when antimeridian extra queries ran.
-	var seenTri map[int]bool
-	if lo1Margin < -180 || lo2Margin > 180 {
-		seenTri = make(map[int]bool, min(len(qds), 65536))
-	}
-
-	// Rasterize each triangle into the padded elevation & color buffers.
-	for _, qd := range qds {
-		triIdx := qd.Data.(int)
-		if seenTri != nil {
-			if seenTri[triIdx] {
-				continue
-			}
-			seenTri[triIdx] = true
-		}
-
-		triLat := m.TriLatLon[triIdx][0]
-		triLon := m.TriLatLon[triIdx][1]
-		if triLat < la1Margin || triLat > la2Margin {
-			continue
-		}
-
-		// Wrap triangle centroid cleanly into the tile's longitude neighborhood (fixes +/-180° & zoom-1 seams!).
-		adjTriLon := triLon
-		for adjTriLon-tileCenterLon > 180 {
-			adjTriLon -= 360
-		}
-		for adjTriLon-tileCenterLon < -180 {
-			adjTriLon += 360
-		}
-		if adjTriLon < lo1Margin || adjTriLon > lo2Margin {
-			continue
-		}
-
-		regs := m.T_circulate_r(outR[:0], triIdx)
-		if len(regs) != 3 {
-			continue
-		}
-
-		var pxV [3][2]float64
-		valid := true
-		minPxX, maxPxX := math.Inf(1), math.Inf(-1)
-		minPxY, maxPxY := math.Inf(1), math.Inf(-1)
-		minTriLat, maxTriLat := 90.0, -90.0
-		for j := 0; j < 3; j++ {
-			rID := regs[j]
-			rLat := m.LatLon[rID][0]
-			rLon := m.LatLon[rID][1]
-			if rLat < minTriLat {
-				minTriLat = rLat
-			}
-			if rLat > maxTriLat {
-				maxTriLat = rLat
-			}
-			// Unwrap each vertex relative to adjTriLon so antimeridian-straddling triangles stay intact!
-			for rLon-adjTriLon > 180 {
-				rLon -= 360
-			}
-			for rLon-adjTriLon < -180 {
-				rLon += 360
-			}
-			// Use strictly linear unwrapped Web Mercator X so low zooms (z=1, worldPx=512)
-			// never wrap right-edge vertices (px > 256) across the entire tile!
-			px := ((rLon + 180.0) / 360.0)*worldPx - dx
-			_, py := latLonToPixels(rLat, 0, zoom)
-			py -= dy2
-			if math.IsNaN(px) || math.IsInf(px, 0) || math.IsNaN(py) || math.IsInf(py, 0) ||
-				px < -4000 || px > 4000 || py < -4000 || py > 4000 {
-				valid = false
-				break
-			}
-			if px < minPxX {
-				minPxX = px
-			}
-			if px > maxPxX {
-				maxPxX = px
-			}
-			if py < minPxY {
-				minPxY = py
-			}
-			if py > maxPxY {
-				maxPxY = py
-			}
-			pxV[j] = [2]float64{px, py}
-		}
-		// Reject any pathological pole-enclosing or stereographic sphere-closure ghost triangle
-		// (e.g., closing triangles connecting North Pole +89.5° directly to South Pole -90°).
-		if !valid || (maxPxX-minPxX) > worldPx*0.45 || (maxPxY-minPxY) > worldPx*0.45 || (maxTriLat-minTriLat) > 60.0 {
-			continue
-		}
-		_ = isLatLonInBounds
-
-		// Triangle bounding box in padded grid coordinates [0 .. reliefSize-1].
-		x0, y0 := pxV[0][0]+reliefPad, pxV[0][1]+reliefPad
-		x1, y1 := pxV[1][0]+reliefPad, pxV[1][1]+reliefPad
-		x2, y2 := pxV[2][0]+reliefPad, pxV[2][1]+reliefPad
-
-		minX := int(math.Floor(math.Min(x0, math.Min(x1, x2))))
-		maxX := int(math.Ceil(math.Max(x0, math.Max(x1, x2))))
-		minY := int(math.Floor(math.Min(y0, math.Min(y1, y2))))
-		maxY := int(math.Ceil(math.Max(y0, math.Max(y1, y2))))
-
-		if maxX < 0 || minX >= reliefSize || maxY < 0 || minY >= reliefSize {
-			continue
-		}
-		if minX < 0 {
-			minX = 0
-		}
-		if maxX >= reliefSize {
-			maxX = reliefSize - 1
-		}
-		if minY < 0 {
-			minY = 0
-		}
-		if maxY >= reliefSize {
-			maxY = reliefSize - 1
-		}
-		// Fast path for high-resolution (1M+) meshes at low zooms: if a tiny sub-pixel
-		// triangle only touches a single pixel that is already covered, skip redundant work!
-		if minX == maxX && minY == maxY && covBuf[minY*reliefSize+minX] != 0 {
-			continue
-		}
-
-		denom := (y1-y2)*(x0-x2) + (x2-x1)*(y0-y2)
-		if math.Abs(denom) < 1e-8 {
-			continue
-		}
-		invDenom := 1.0 / denom
-
-		e0, e1, e2 := elevs[regs[0]], elevs[regs[1]], elevs[regs[2]]
-		var pe0, pe1, pe2, ne0, ne1, ne2, lm0, lm1, lm2 float64
-		if e0 > 0 {
-			pe0 = e0
-			lm0 = 1.0
-		} else {
-			ne0 = e0
-		}
-		if e1 > 0 {
-			pe1 = e1
-			lm1 = 1.0
-		} else {
-			ne1 = e1
-		}
-		if e2 > 0 {
-			pe2 = e2
-			lm2 = 1.0
-		} else {
-			ne2 = e2
-		}
-		var lk0, lk1, lk2 float64
-		if drawLakes {
-			if m.Waterpool[regs[0]] > 0 && e0 > 0 {
-				lk0 = 1
-			}
-			if m.Waterpool[regs[1]] > 0 && e1 > 0 {
-				lk1 = 1
-			}
-			if m.Waterpool[regs[2]] > 0 && e2 > 0 {
-				lk2 = 1
-			}
-		}
-
-		var c0, c1, c2 [3]float64
-		var t0, t1, t2, m0, m1, m2 float64
-		isCoastalTri := (e0 <= 0) != (e1 <= 0) || (e0 <= 0) != (e2 <= 0)
+		var temps []float32
 		if isDefault {
-			t0, t1, t2 = m.GetRegTemperature(regs[0]), m.GetRegTemperature(regs[1]), m.GetRegTemperature(regs[2])
-			m0 = clamp01(moists[regs[0]] / maxMois)
-			m1 = clamp01(moists[regs[1]] / maxMois)
-			m2 = clamp01(moists[regs[2]] / maxMois)
-			// For coastal triangles, keep land climate pure (never bleed ocean moisture into coastal deserts!).
-			if isCoastalTri {
-				var st, sm, cnt float64
-				if e0 > 0 {
-					st += t0
-					sm += m0
-					cnt++
-				}
-				if e1 > 0 {
-					st += t1
-					sm += m1
-					cnt++
-				}
-				if e2 > 0 {
-					st += t2
-					sm += m2
-					cnt++
-				}
-				if cnt > 0 {
-					at, am := st/cnt, sm/cnt
-					if e0 <= 0 {
-						t0, m0 = at, am
-					}
-					if e1 <= 0 {
-						t1, m1 = at, am
-					}
-					if e2 <= 0 {
-						t2, m2 = at, am
-					}
-				}
-			}
-		} else {
-			c0, c1, c2 = getRegRGB(regs[0]), getRegRGB(regs[1]), getRegRGB(regs[2])
+			temps = m.getRegTempCache()
 		}
 
-		for py := minY; py <= maxY; py++ {
-			fy := float64(py) + 0.5
-			rowOff := py * reliefSize
-			for px := minX; px <= maxX; px++ {
-				fx := float64(px) + 0.5
-				w0 := ((y1-y2)*(fx-x2) + (x2-x1)*(fy-y2)) * invDenom
-				if w0 < -1.5e-3 {
-					continue
-				}
-				w1 := ((y2-y0)*(fx-x2) + (x0-x2)*(fy-y2)) * invDenom
-				if w1 < -1.5e-3 {
-					continue
-				}
-				w2 := 1.0 - w0 - w1
-				if w2 < -1.5e-3 {
-					continue
-				}
+		worldPx := float64(sizeFromZoom(zoom))
+		tileCenterLon := 0.5 * (lo1 + lo2)
+		outR := make([]int, 0, 3)
+		triCount := 0
 
-				idx := rowOff + px
-				posElevBuf[idx] = w0*pe0 + w1*pe1 + w2*pe2
-				negElevBuf[idx] = w0*ne0 + w1*ne1 + w2*ne2
-				landMaskBuf[idx] = w0*lm0 + w1*lm1 + w2*lm2
-				waterBuf[idx] = w0*lk0 + w1*lk1 + w2*lk2
-				if isDefault {
-					tempBuf[idx] = w0*t0 + w1*t1 + w2*t2
-					moistBuf[idx] = w0*m0 + w1*m1 + w2*m2
-				} else if categorical {
-					// Keep crisp kingdom/culture/plate boundaries (nearest land vertex on coastal triangles!).
-					if isCoastalTri {
-						bw := -1.0
-						var bc [3]float64
-						if e0 > 0 && w0 > bw {
-							bw, bc = w0, c0
-						}
-						if e1 > 0 && w1 > bw {
-							bw, bc = w1, c1
-						}
-						if e2 > 0 && w2 > bw {
-							bc = c2
-						}
-						rBuf[idx], gBuf[idx], bBuf[idx] = bc[0], bc[1], bc[2]
-					} else if w0 >= w1 && w0 >= w2 {
-						rBuf[idx], gBuf[idx], bBuf[idx] = c0[0], c0[1], c0[2]
-					} else if w1 >= w2 {
-						rBuf[idx], gBuf[idx], bBuf[idx] = c1[0], c1[1], c1[2]
-					} else {
-						rBuf[idx], gBuf[idx], bBuf[idx] = c2[0], c2[1], c2[2]
-					}
-				} else {
-					rBuf[idx] = w0*c0[0] + w1*c1[0] + w2*c2[0]
-					gBuf[idx] = w0*c0[1] + w1*c1[1] + w2*c2[1]
-					bBuf[idx] = w0*c0[2] + w1*c1[2] + w2*c2[2]
-				}
-				covBuf[idx] = 1
+		grid := m.getTriSpatialGrid()
+		grid.forEachInRect(la1Margin, la2Margin, lo1Margin, lo2Margin, func(triIdx int) {
+			triLat := m.TriLatLon[triIdx][0]
+			triLon := m.TriLatLon[triIdx][1]
+			if triLat < la1Margin || triLat > la2Margin {
+				return
 			}
-		}
-	}
 
-	// Fill any rare 1px uncovered cracks between triangles from immediate covered neighbors
-	// so tile borders and shared triangle edges never produce hairline dark seams.
-	for py := 0; py < reliefSize; py++ {
-		rowOff := py * reliefSize
-		for px := 0; px < reliefSize; px++ {
-			idx := rowOff + px
-			if covBuf[idx] != 0 {
-				continue
+			// Wrap triangle centroid cleanly into the tile's longitude neighborhood (fixes +/-180° & zoom-1 seams!).
+			adjTriLon := triLon
+			for adjTriLon-tileCenterLon > 180 {
+				adjTriLon -= 360
 			}
-			for _, off := range [4]int{-1, 1, -reliefSize, reliefSize} {
-				ni := idx + off
-				if ni >= 0 && ni < N && covBuf[ni] != 0 {
-					posElevBuf[idx] = posElevBuf[ni]
-					negElevBuf[idx] = negElevBuf[ni]
-					landMaskBuf[idx] = landMaskBuf[ni]
-					waterBuf[idx] = waterBuf[ni]
-					tempBuf[idx] = tempBuf[ni]
-					moistBuf[idx] = moistBuf[ni]
-					rBuf[idx], gBuf[idx], bBuf[idx] = rBuf[ni], gBuf[ni], bBuf[ni]
-					covBuf[idx] = 1
+			for adjTriLon-tileCenterLon < -180 {
+				adjTriLon += 360
+			}
+			if adjTriLon < lo1Margin || adjTriLon > lo2Margin {
+				return
+			}
+
+			regs := m.T_circulate_r(outR[:0], triIdx)
+			if len(regs) != 3 {
+				return
+			}
+			triCount++
+
+			var pxV [3][2]float64
+			valid := true
+			minPxX, maxPxX := math.Inf(1), math.Inf(-1)
+			minPxY, maxPxY := math.Inf(1), math.Inf(-1)
+			minTriLat, maxTriLat := 90.0, -90.0
+			for j := 0; j < 3; j++ {
+				rID := regs[j]
+				rLat := m.LatLon[rID][0]
+				rLon := m.LatLon[rID][1]
+				if rLat < minTriLat {
+					minTriLat = rLat
+				}
+				if rLat > maxTriLat {
+					maxTriLat = rLat
+				}
+				// Unwrap each vertex relative to adjTriLon so antimeridian-straddling triangles stay intact!
+				for rLon-adjTriLon > 180 {
+					rLon -= 360
+				}
+				for rLon-adjTriLon < -180 {
+					rLon += 360
+				}
+				// Use strictly linear unwrapped Web Mercator X so low zooms (z=1, worldPx=512)
+				// never wrap right-edge vertices (px > 256) across the entire tile!
+				px := ((rLon+180.0)/360.0)*worldPx - dx
+				_, py := latLonToPixels(rLat, 0, zoom)
+				py -= dy2
+				if math.IsNaN(px) || math.IsInf(px, 0) || math.IsNaN(py) || math.IsInf(py, 0) ||
+					px < -4000 || px > 4000 || py < -4000 || py > 4000 {
+					valid = false
 					break
 				}
+				if px < minPxX {
+					minPxX = px
+				}
+				if px > maxPxX {
+					maxPxX = px
+				}
+				if py < minPxY {
+					minPxY = py
+				}
+				if py > maxPxY {
+					maxPxY = py
+				}
+				pxV[j] = [2]float64{px, py}
+			}
+			// Reject any pathological pole-enclosing or stereographic sphere-closure ghost triangle
+			// (e.g., closing triangles connecting North Pole +89.5° directly to South Pole -90°).
+			if !valid || (maxPxX-minPxX) > worldPx*0.45 || (maxPxY-minPxY) > worldPx*0.45 || (maxTriLat-minTriLat) > 60.0 {
+				return
+			}
+			_ = isLatLonInBounds
+
+			// Triangle bounding box in padded grid coordinates [0 .. reliefSize-1].
+			x0, y0 := pxV[0][0]+reliefPad, pxV[0][1]+reliefPad
+			x1, y1 := pxV[1][0]+reliefPad, pxV[1][1]+reliefPad
+			x2, y2 := pxV[2][0]+reliefPad, pxV[2][1]+reliefPad
+
+			minX := int(math.Floor(math.Min(x0, math.Min(x1, x2))))
+			maxX := int(math.Ceil(math.Max(x0, math.Max(x1, x2))))
+			minY := int(math.Floor(math.Min(y0, math.Min(y1, y2))))
+			maxY := int(math.Ceil(math.Max(y0, math.Max(y1, y2))))
+
+			if maxX < 0 || minX >= reliefSize || maxY < 0 || minY >= reliefSize {
+				return
+			}
+			if minX < 0 {
+				minX = 0
+			}
+			if maxX >= reliefSize {
+				maxX = reliefSize - 1
+			}
+			if minY < 0 {
+				minY = 0
+			}
+			if maxY >= reliefSize {
+				maxY = reliefSize - 1
+			}
+			// Fast path for high-resolution (1M+) meshes: if a tiny sub-pixel
+			// triangle only touches a single pixel that is already covered, skip redundant work!
+			if minX == maxX && minY == maxY && covBuf[minY*reliefSize+minX] != 0 {
+				return
+			}
+
+			denom := (y1-y2)*(x0-x2) + (x2-x1)*(y0-y2)
+			if math.Abs(denom) < 1e-8 {
+				return
+			}
+			invDenom := 1.0 / denom
+
+			r0, r1, r2 := regs[0], regs[1], regs[2]
+			e0, e1, e2 := elevs[r0], elevs[r1], elevs[r2]
+			cv0 := coastFieldVal(e0, invPosCoast, invNegCoast)
+			cv1 := coastFieldVal(e1, invPosCoast, invNegCoast)
+			cv2 := coastFieldVal(e2, invPosCoast, invNegCoast)
+			var pe0, pe1, pe2, ne0, ne1, ne2, lm0, lm1, lm2 float64
+			if e0 > 0 {
+				pe0 = e0
+				lm0 = 1.0
+			} else {
+				ne0 = e0
+			}
+			if e1 > 0 {
+				pe1 = e1
+				lm1 = 1.0
+			} else {
+				ne1 = e1
+			}
+			if e2 > 0 {
+				pe2 = e2
+				lm2 = 1.0
+			} else {
+				ne2 = e2
+			}
+			var lk0, lk1, lk2 float64
+			if drawLakes {
+				if m.Waterpool[r0] > 0 && e0 > 0 {
+					lk0 = 1
+				}
+				if m.Waterpool[r1] > 0 && e1 > 0 {
+					lk1 = 1
+				}
+				if m.Waterpool[r2] > 0 && e2 > 0 {
+					lk2 = 1
+				}
+			}
+
+			var c0, c1, c2 [3]float64
+			var t0, t1, t2, m0, m1, m2 float64
+			isCoastalTri := (e0 <= 0) != (e1 <= 0) || (e0 <= 0) != (e2 <= 0)
+			if isDefault {
+				t0, t1, t2 = float64(temps[r0]), float64(temps[r1]), float64(temps[r2])
+				m0 = clamp01(moists[r0] * invMaxMois)
+				m1 = clamp01(moists[r1] * invMaxMois)
+				m2 = clamp01(moists[r2] * invMaxMois)
+				// For coastal triangles, keep land climate pure (never bleed ocean moisture into coastal deserts!).
+				if isCoastalTri {
+					var st, sm, cnt float64
+					if e0 > 0 {
+						st += t0
+						sm += m0
+						cnt++
+					}
+					if e1 > 0 {
+						st += t1
+						sm += m1
+						cnt++
+					}
+					if e2 > 0 {
+						st += t2
+						sm += m2
+						cnt++
+					}
+					if cnt > 0 {
+						at, am := st/cnt, sm/cnt
+						if e0 <= 0 {
+							t0, m0 = at, am
+						}
+						if e1 <= 0 {
+							t1, m1 = at, am
+						}
+						if e2 <= 0 {
+							t2, m2 = at, am
+						}
+					}
+				}
+			} else {
+				c0, c1, c2 = getRegRGB(r0), getRegRGB(r1), getRegRGB(r2)
+			}
+
+			for py := minY; py <= maxY; py++ {
+				fy := float64(py) + 0.5
+				rowOff := py * reliefSize
+				for px := minX; px <= maxX; px++ {
+					fx := float64(px) + 0.5
+					w0 := ((y1-y2)*(fx-x2) + (x2-x1)*(fy-y2)) * invDenom
+					if w0 < -1.5e-3 {
+						continue
+					}
+					w1 := ((y2-y0)*(fx-x2) + (x0-x2)*(fy-y2)) * invDenom
+					if w1 < -1.5e-3 {
+						continue
+					}
+					w2 := 1.0 - w0 - w1
+					if w2 < -1.5e-3 {
+						continue
+					}
+
+					idx := rowOff + px
+					posElevBuf[idx] = w0*pe0 + w1*pe1 + w2*pe2
+					negElevBuf[idx] = w0*ne0 + w1*ne1 + w2*ne2
+					landMaskBuf[idx] = w0*lm0 + w1*lm1 + w2*lm2
+					coastValBuf[idx] = w0*cv0 + w1*cv1 + w2*cv2
+					waterBuf[idx] = w0*lk0 + w1*lk1 + w2*lk2
+					if isDefault {
+						tempBuf[idx] = w0*t0 + w1*t1 + w2*t2
+						moistBuf[idx] = w0*m0 + w1*m1 + w2*m2
+					} else if categorical {
+						// Keep crisp kingdom/culture/plate boundaries (nearest land vertex on coastal triangles!).
+						if isCoastalTri {
+							bw := -1.0
+							var bc [3]float64
+							if e0 > 0 && w0 > bw {
+								bw, bc = w0, c0
+							}
+							if e1 > 0 && w1 > bw {
+								bw, bc = w1, c1
+							}
+							if e2 > 0 && w2 > bw {
+								bc = c2
+							}
+							rBuf[idx], gBuf[idx], bBuf[idx] = bc[0], bc[1], bc[2]
+						} else if w0 >= w1 && w0 >= w2 {
+							rBuf[idx], gBuf[idx], bBuf[idx] = c0[0], c0[1], c0[2]
+						} else if w1 >= w2 {
+							rBuf[idx], gBuf[idx], bBuf[idx] = c1[0], c1[1], c1[2]
+						} else {
+							rBuf[idx], gBuf[idx], bBuf[idx] = c2[0], c2[1], c2[2]
+						}
+					} else {
+						rBuf[idx] = w0*c0[0] + w1*c1[0] + w2*c2[0]
+						gBuf[idx] = w0*c0[1] + w1*c1[1] + w2*c2[1]
+						bBuf[idx] = w0*c0[2] + w1*c1[2] + w2*c2[2]
+					}
+					covBuf[idx] = 1
+				}
+			}
+		})
+
+		if triCount == 0 {
+			reliefWorkPool.Put(ws)
+			return nil
+		}
+
+		// Fill any rare 1px uncovered cracks between triangles from immediate covered neighbors
+		// so tile borders and shared triangle edges never produce hairline dark seams.
+		for py := 0; py < reliefSize; py++ {
+			rowOff := py * reliefSize
+			for px := 0; px < reliefSize; px++ {
+				idx := rowOff + px
+				if covBuf[idx] != 0 {
+					continue
+				}
+				for _, off := range [4]int{-1, 1, -reliefSize, reliefSize} {
+					ni := idx + off
+					if ni >= 0 && ni < N && covBuf[ni] != 0 {
+						posElevBuf[idx] = posElevBuf[ni]
+						negElevBuf[idx] = negElevBuf[ni]
+						landMaskBuf[idx] = landMaskBuf[ni]
+						coastValBuf[idx] = coastValBuf[ni]
+						waterBuf[idx] = waterBuf[ni]
+						tempBuf[idx] = tempBuf[ni]
+						moistBuf[idx] = moistBuf[ni]
+						rBuf[idx], gBuf[idx], bBuf[idx] = rBuf[ni], gBuf[ni], bBuf[ni]
+						covBuf[idx] = 1
+						break
+					}
+				}
 			}
 		}
 	}
 
-	// Precompute per-pixel spherical coordinates, organic domain-warped biomes,
-	// 3D ridged mountain micro-relief, and zoom-scaled biome bump maps!
-	detailH := make([]float64, N)
-	shadeH := make([]float64, N)
-	ridgeBuf := make([]float64, N)
-	latBuf := make([]float64, N)
-	desertWBuf := make([]float64, N)
-	forestWBuf := make([]float64, N)
-	bumpValBuf := make([]float64, N)
-	signedCoastBuf := make([]float64, N)
-	waterMask := make([]uint8, N) // 0 = dry land, 1 = ocean, 2 = inland lake
+	// Reuse pooled per-pixel shading & micro-relief buffers (zero heap allocations!).
+	detailH := ws.detailH[:]
+	shadeH := ws.shadeH[:]
+	ridgeBuf := ws.ridgeBuf[:]
+	latBuf := ws.latBuf[:]
+	desertWBuf := ws.desertWBuf[:]
+	forestWBuf := ws.forestWBuf[:]
+	bumpValBuf := ws.bumpValBuf[:]
+	signedCoastBuf := ws.signedCoastBuf[:]
+	waterMask := ws.waterMask[:]
 
 	// Adaptive detail octaves by zoom level: sharper alpine spines, crags & spurs as you zoom in!
 	octaves := 4
@@ -871,29 +887,28 @@ func (m *Map) renderReliefTerrainTile(
 	const baseFreq = 18.0
 	seed32 := int32(m.Seed & 0x7fffffff)
 
+	// When zoomed in enough that Voronoi triangles span multiple pixels, apply a fast
+	// zero-allocation 2-pass separable box blur (radius <= 4 -> support <= 8px, well inside
+	// reliefPad=14 so tile edges & 6px cast shadows remain 100% seamless!) to melt any
+	// residual 60° triangular saw-tooth kinks into silky-smooth natural shorelines.
+	triPx := (203.0 / math.Sqrt(math.Max(1.0, float64(m.NumRegions)))) * (float64(sizeFromZoom(zoom)) / 360.0)
+	blurR := int(math.Round(triPx * 0.36))
+	if blurR > 4 {
+		blurR = 4
+	}
+	if blurR >= 1 {
+		smoothCoastField2D(coastValBuf, ws.blurScratch[:], reliefSize, blurR)
+	}
+
 	// Scale finite-difference gradient inversely with meters-per-pixel (proportional to 2^(0.62*zoom))
 	// in the balanced Eduard Imhof cartographic sweet spot: crisp 3D depth without harsh over-exaggeration!
 	zZoom := math.Min(float64(zoom), 7)
 	reliefScale := (12.2 * math.Pow(2.0, zZoom*0.62)) / maxElev
 	seaReliefScale := (1.75 * math.Pow(2.0, zZoom*0.38)) / math.Max(-minElev, 1e-4)
 	// Calibrate procedural micro-bump height in screen-normal units so forest canopies & sand dunes
-	// stay crisp and natural at every zoom level (subtle macro feel at z=2, rich canopy/dunes at z=4..7)!
+	// activate crisply from z=3..7 where crowns/dunes are resolved (skipped when sub-pixel at z<=2).
 	bumpUnit := 1.0 / reliefScale
-	bumpVis := smoothstep(1.6, 3.8, float64(zoom))
-
-	// Precompute exact per-row latitude and per-column longitude for this Mercator tile.
-	var rowLat [reliefSize]float64
-	var colLon [reliefSize]float64
-	tOriginX := float64(xTile * tileSize)
-	tNorthY := float64((yTile + 1) * tileSize)
-	for py := 0; py < reliefSize; py++ {
-		lat, _ := merc256.PixelsToLatLon(tOriginX, tNorthY-(float64(py-reliefPad)+0.5), zoom)
-		rowLat[py] = lat
-	}
-	for px := 0; px < reliefSize; px++ {
-		_, lon := merc256.PixelsToLatLon(tOriginX+float64(px-reliefPad)+0.5, tNorthY, zoom)
-		colLon[px] = lon
-	}
+	bumpVis := smoothstep(2.1, 3.8, float64(zoom))
 
 	for py := 0; py < reliefSize; py++ {
 		latDeg := rowLat[py]
@@ -907,46 +922,58 @@ func (m *Map) renderReliefTerrainTile(
 			if covBuf[idx] == 0 {
 				continue
 			}
-			lonRad := colLon[px] * math.Pi / 180.0
-			sx := cosLat * math.Cos(lonRad)
-			sy := cosLat * math.Sin(lonRad)
+			sx := cosLat * colCosLon[px]
+			sy := cosLat * colSinLon[px]
 			sz := sinLat
 
-			// Evaluate symmetric, fractal coastline mask:
-			// - Pure land triangles (lm=1) are guaranteed land (signedCoast >= +0.27).
-			// - Pure ocean triangles (lm=0) are guaranteed ocean (signedCoast <= -0.27).
-			// - Coastal triangles get organic 3D fractal bays/headlands bounded to +/-0.23
-			//   so NO land vertex (city) can EVER be drowned and NO ocean vertex turns to land!
+			// Evaluate smooth, zero-sawtooth fractal coastline field:
+			// - Base contour uses smooth hypsometry-symmetric sqrt-tanh elevation field,
+			//   optionally 2-pass blurred at high zoom to eliminate triangular 60° kinks.
+			// - 2-scale 3D fractal bays/headlands carve organic coves & capes inside the
+			//   coastal band while vertex guards guarantee NO land vertex (city) EVER drowns
+			//   and NO pure ocean triangle bleeds ocean climate onto land!
 			lm := landMaskBuf[idx]
+			cRaw := coastValBuf[idx]
 			var signedCoast float64
 			if lm >= 0.9999 {
-				signedCoast = 0.5
+				signedCoast = math.Max(cRaw, 0.06)
 			} else if lm <= 0.0001 {
-				signedCoast = -0.5
+				signedCoast = math.Min(cRaw, -0.06)
 			} else {
-				wobble := fbm3D(sx, sy, sz, seed32^0x5c3a7, coastOct, coastFreq) * 0.34
-				if wobble > 0.23 {
-					wobble = 0.23
-				} else if wobble < -0.23 {
-					wobble = -0.23
+				coastBand := 1.0 - smoothstep(0.22, 0.78, math.Abs(cRaw))
+				wobble := (fbm3D(sx, sy, sz, seed32^0x5c3a7, coastOct, coastFreq*0.45)*0.15 +
+					fbm3D(sx, sy, sz, seed32^0x3b719, coastOct, coastFreq)*0.11) * coastBand
+				signedCoast = cRaw + wobble
+				if lm > 0.88 && signedCoast < 0.04 {
+					signedCoast = lerp64(signedCoast, 0.06, smoothstep(0.88, 0.97, lm))
+				} else if lm < 0.12 && signedCoast > -0.04 {
+					signedCoast = lerp64(signedCoast, -0.06, smoothstep(0.12, 0.03, lm))
 				}
-				signedCoast = (lm - 0.5) + wobble
 			}
 			signedCoastBuf[idx] = signedCoast
 
 			if signedCoast > 0 {
-				// C1-smooth coastal ramp: 0 at exact fractal shoreline, 1.0 by signedCoast >= 0.25
-				// (which is strictly inside coastal triangles since interior edges have signedCoast >= 0.27!).
-				coastFade := smoothstep(0.0, 0.25, signedCoast)
+				// C1-smooth coastal ramp: 0 at exact fractal shoreline, 1.0 just inland.
+				coastFade := smoothstep(0.0, 0.14, signedCoast)
 				baseE := posElevBuf[idx] * coastFade
 				if baseE < 1e-6*maxElev {
 					baseE = 1e-6 * maxElev * math.Max(coastFade, 0.05)
 				}
 				elevNorm := clamp01(baseE / maxElev)
-				rVal := ridgedMountainNoise(sx, sy, sz, seed32^0x3a5f1, octaves, baseFreq)
-				hillVal := fbm3D(sx, sy, sz, seed32^0x7b2d3, 3, baseFreq*0.65)
-				mtnWeight := smoothstep(0.09, 0.48, elevNorm)
-				inlandHill := smoothstep(0.02, 0.14, elevNorm)
+				// Skip expensive 5-6 octave ridged mountain noise on flat lowlands (elevNorm <= 0.088)
+				// where mtnWeight, rockT, snowT, and ridgeAO are all mathematically zero!
+				rVal := 0.42
+				var mtnWeight float64
+				if elevNorm > 0.088 {
+					rVal = ridgedMountainNoise(sx, sy, sz, seed32^0x3a5f1, octaves, baseFreq)
+					mtnWeight = smoothstep(0.09, 0.48, elevNorm)
+				}
+				var hillVal float64
+				var inlandHill float64
+				if elevNorm > 0.02 {
+					hillVal = fbm3D(sx, sy, sz, seed32^0x7b2d3, 3, baseFreq*0.65)
+					inlandHill = smoothstep(0.02, 0.14, elevNorm)
+				}
 				mtnDelta := ((rVal-0.36)*0.56*mtnWeight + hillVal*0.090*inlandHill*(0.30+0.70*elevNorm)) * maxElev
 				h := baseE + mtnDelta
 				if h <= 0 {
@@ -977,9 +1004,9 @@ func (m *Map) renderReliefTerrainTile(
 
 				if isDefault {
 					// Domain-warped organic ecotone borders: perturb temperature & moisture with
-					// multi-octave 3D spherical noise + altitude lapse rate of carved ridges/valleys!
-					warpM := fbm3D(sx, sy, sz, seed32^0x6d4b, 4, 22.0) * 0.16
-					warpT := fbm3D(sx, sy, sz, seed32^0x1f83, 3, 18.0) * 3.4
+					// 3D spherical noise + altitude lapse rate of carved ridges/valleys!
+					warpM := fbm3D(sx, sy, sz, seed32^0x6d4b, 3, 22.0) * 0.16
+					warpT := fbm3D(sx, sy, sz, seed32^0x1f83, 2, 18.0) * 3.4
 					// Carved peaks cool down and carved valleys warm up, letting forests creep organically up valleys!
 					carveTempShift := ((h - baseE) / maxElev) * 14.0
 					effTemp := tempBuf[idx] + warpT - carveTempShift
@@ -1016,7 +1043,7 @@ func (m *Map) renderReliefTerrainTile(
 				}
 			} else {
 				waterMask[idx] = 1
-				seaFade := smoothstep(0.0, 0.25, -signedCoast)
+				seaFade := smoothstep(0.0, 0.14, -signedCoast)
 				baseSea := negElevBuf[idx] * seaFade
 				depthNorm := clamp01(-baseSea / math.Max(-minElev, 1e-4))
 				seaVal := fbm3D(sx, sy, sz, seed32^0x19e37, 2, baseFreq*0.45)
@@ -1088,7 +1115,7 @@ func (m *Map) renderReliefTerrainTile(
 						b *= shade
 					}
 					// Luminous shallow surf/shelf halo right along the fractal coast!
-					shoreSurf := 1.0 - smoothstep(0.0, 0.22, -signedCoastBuf[idx])
+					shoreSurf := 1.0 - smoothstep(0.0, 0.18, -signedCoastBuf[idx])
 					shallowGlow := 0.0
 					if d < 0.025 {
 						shallowGlow = 1.0 - d/0.025
@@ -1277,6 +1304,7 @@ func (m *Map) renderReliefTerrainTile(
 		}
 	}
 	return &reliefSurface{
+		ws:        ws,
 		waterMask: waterMask,
 		covBuf:    covBuf,
 	}
@@ -1392,12 +1420,15 @@ func clampU8(v float64) uint8 {
 // baseRiverFluxLimit is the single constant normalized flux floor used across ALL
 // zoom levels so river topology, confluence stems, and meander shapes NEVER change
 // when zooming in or out (low-flux tributaries smoothly fade instead of popping!).
-const baseRiverFluxLimit = 0.0040
+const baseRiverFluxLimit = 0.0095
 
 type cachedRiverChain struct {
-	regs   []int   // Strictly downhill (upstream -> downstream) region IDs
-	minLat float64 // Precomputed latitude bounds for fast tile culling
-	maxLat float64
+	regs              []int   // Strictly downhill (upstream -> downstream) region IDs
+	minLat            float64 // Precomputed latitude bounds for fast tile culling
+	maxLat            float64
+	minLon            float64 // Precomputed longitude bounds for O(1) tile culling
+	maxLon            float64
+	wrapsAntimeridian bool
 }
 
 type riverPt struct {
@@ -1505,10 +1536,30 @@ func (m *Map) getDirectedRivers() []cachedRiverChain {
 			if len(regs) < 3 && peakFlux < 0.018 {
 				continue
 			}
+			// Precompute tight longitude bounds for O(1) tile culling!
+			minLon, maxLon := 180.0, -180.0
+			wrapsAnti := false
+			prevLon := m.LatLon[regs[0]][1]
+			for _, rid := range regs {
+				ln := m.LatLon[rid][1]
+				if math.Abs(ln-prevLon) > 180.0 {
+					wrapsAnti = true
+				}
+				prevLon = ln
+				if ln < minLon {
+					minLon = ln
+				}
+				if ln > maxLon {
+					maxLon = ln
+				}
+			}
 			chains = append(chains, cachedRiverChain{
-				regs:   regs,
-				minLat: minLat,
-				maxLat: maxLat,
+				regs:              regs,
+				minLat:            minLat,
+				maxLat:            maxLat,
+				minLon:            minLon,
+				maxLon:            maxLon,
+				wrapsAntimeridian: wrapsAnti,
 			})
 		}
 		m.cachedRivers = chains
@@ -1639,9 +1690,22 @@ func (m *Map) drawEnhancedRivers(
 	}
 
 	for _, cr := range rivers {
-		// Fast latitude bounding-box reject.
+		// Fast O(1) latitude & longitude bounding-box reject!
 		if cr.maxLat < la1Margin || cr.minLat > la2Margin {
 			continue
+		}
+		if !cr.wrapsAntimeridian {
+			// Check overlap with [lo1Margin..lo2Margin] (plus +/-360° wrap bands).
+			hit := !(cr.maxLon < lo1Margin || cr.minLon > lo2Margin)
+			if !hit && lo1Margin < -180 && cr.maxLon >= lo1Margin+360 {
+				hit = true
+			}
+			if !hit && lo2Margin > 180 && cr.minLon <= lo2Margin-360 {
+				hit = true
+			}
+			if !hit {
+				continue
+			}
 		}
 		river := cr.regs
 		// Fast longitude relevance check (and pick a reference longitude inside this tile's neighborhood).
@@ -1903,15 +1967,36 @@ func smoothAndMeanderRiver(pts []riverPt, zoom int, seed32 int32) []riverPt {
 	if n < 2 {
 		return pts
 	}
-	subdivs := 6
-	if zoom >= 4 {
-		subdivs = 10
-	}
-	if zoom >= 6 {
-		subdivs = 14
+	// Gentle endpoint-pinned Laplacian smoothing (2 passes) irons out 60° Voronoi
+	// lattice saw-toothing before spline subdivision while keeping headwaters,
+	// confluences, and mouths fixed identically across all zoom levels!
+	if n >= 3 {
+		smoothed := make([]riverPt, n)
+		copy(smoothed, pts)
+		buf := make([]riverPt, n)
+		for pass := 0; pass < 2; pass++ {
+			buf[0] = smoothed[0]
+			buf[n-1] = smoothed[n-1]
+			for i := 1; i < n-1; i++ {
+				p := smoothed[i]
+				p.x = 0.56*smoothed[i].x + 0.22*(smoothed[i-1].x+smoothed[i+1].x)
+				p.y = 0.56*smoothed[i].y + 0.22*(smoothed[i-1].y+smoothed[i+1].y)
+				buf[i] = p
+			}
+			copy(smoothed, buf)
+		}
+		pts = smoothed
 	}
 
-	out := make([]riverPt, 0, (n-1)*subdivs+1)
+	maxSubdivs := 6
+	if zoom >= 4 {
+		maxSubdivs = 10
+	}
+	if zoom >= 6 {
+		maxSubdivs = 14
+	}
+
+	out := make([]riverPt, 0, (n-1)*4+1)
 	out = append(out, pts[0])
 
 	for i := 0; i < n-1; i++ {
@@ -1932,12 +2017,29 @@ func smoothAndMeanderRiver(pts []riverPt, zoom int, seed32 int32) []riverPt {
 		if segLen < 1e-4 {
 			continue
 		}
+		// Adapt spline subdivisions to actual screen pixel length so sub-pixel edges
+		// on 1M-region meshes don't waste 6x draw2d strokes while curves stay identical!
+		subdivs := maxSubdivs
+		switch {
+		case segLen < 2.2:
+			subdivs = 1
+		case segLen < 6.0:
+			subdivs = 3
+		case segLen < 14.0:
+			if subdivs > 6 {
+				subdivs = 6
+			}
+		case segLen < 32.0:
+			if subdivs > 10 {
+				subdivs = 10
+			}
+		}
 		// Perpendicular unit vector for organic floodplain meandering.
 		perpX := -segDy / segLen
 		perpY := segDx / segLen
 		// Purely proportional to segLen (NO pixel cap!) so world-space curve is identical at all zooms!
 		flatness := 1.0 - clamp01((p1.slopeNorm+p2.slopeNorm)*0.5)
-		meanderAmp := (0.045 + 0.115*flatness) * segLen
+		meanderAmp := (0.032 + 0.075*flatness) * segLen
 		edgePhase := riverEdgePhase(p1.regID, p2.regID, seed32)
 
 		for s := 1; s <= subdivs; s++ {

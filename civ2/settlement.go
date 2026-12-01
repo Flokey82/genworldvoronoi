@@ -5,6 +5,9 @@ import (
 
 type Settlement struct {
 	BaseEntity
+	Founded       int64  // Year the settlement was originally founded
+	AbandonedYear int64  // Year abandoned (0 if never abandoned or currently active)
+	AbandonCause  string // Contextual reason for abandonment (drought, soil exhaustion, migration, etc.)
 }
 
 // Grow the population.

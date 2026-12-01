@@ -949,6 +949,12 @@ func (m *Geo) assignRegionElevationTectonic() {
 	arcNoise := noise.NewNoise(3, 0.55, m.Seed+505)
 	basinNoise := noise.NewNoise(2, 0.50, m.Seed+606)
 	microNoise := noise.NewNoise(3, 0.52, m.Seed+707)
+	fragNoise := noise.NewNoise(3, 0.55, m.Seed+808)
+
+	// Precompute two-epoch ancient paleo-orogenies (Appalachians/Urals) and oceanic
+	// mantle-plume hotspot volcanic island & guyot seamount chains (Hawaii/Canaries/Azores).
+	paleoArcs := m.buildPaleoOrogenies()
+	hotspots := m.buildHotspotChains()
 
 	// Smooth Nyquist-aware weights for high-resolution coastal/island/spur octaves.
 	nyquist := 0.30 * math.Sqrt(float64(numRegions))
@@ -972,17 +978,20 @@ func (m *Geo) assignRegionElevationTectonic() {
 			}
 			var h float64
 			if isOcean {
-				// Passive continental shelf smoothly transitioning to deep abyssal plain.
-				shelf := -0.04 - 0.46*math.Tanh(dm/0.13)
+				// Passive continental shelf smoothly transitioning from 0 at dm=0 to deep abyssal plain
+				// (zero discrete step cliff on the Voronoi plate boundary!).
+				shelf := -0.50 * math.Tanh(dm/0.13)
 				if hiDetailW > 0 {
-					// On high-res meshes (160k..2M), sharpen the continental shelf/slope break!
-					shelfDrop := 1.0 / (1.0 + math.Exp(-(dm-0.065)/0.022))
-					hiShelf := -0.04 - 0.06*math.Tanh(dm/0.045) - 0.44*shelfDrop
+					// On high-res meshes (160k..2M), sharpen the continental shelf/slope break
+					// while staying continuous (0.0) right at the passive margin dm=0!
+					shelfDrop0 := 1.0 / (1.0 + math.Exp(0.065/0.022))
+					shelfDrop := 1.0/(1.0+math.Exp(-(dm-0.065)/0.022)) - shelfDrop0
+					hiShelf := -0.10*math.Tanh(dm/0.045) - 0.44*shelfDrop
 					shelf = shelf*(1.0-hiDetailW) + hiShelf*hiDetailW
 				}
 				h = shelf
 			} else {
-				h = 0.03 + 0.25*math.Tanh(dm/0.12)
+				h = 0.28 * math.Tanh(dm/0.12)
 				if hiDetailW > 0 {
 					// On high-res meshes (160k..2M), carve subtle interior sedimentary river basins!
 					basin := basinNoise.Eval3(px*2.8, py*2.8, pz*2.8) // [-1, 1]
@@ -990,7 +999,13 @@ func (m *Geo) assignRegionElevationTectonic() {
 				}
 			}
 
-			// B. Folded mountain ranges & high plateaus (ridged multifractal noise).
+			// Smooth coastal foothill ramp: 0 right at an ocean-continent plate suture (dm=0),
+			// reaching ~0.95 within ~150 km inland (and ~1.0 everywhere inside continental interiors)
+			// so coastal cordilleras rise organically from sea level instead of shearing off as a
+			// saw-tooth Voronoi cliff wall!
+			marginRamp := math.Tanh(dm / 0.018)
+
+			// B. Folded mountain ranges & high collision plateaus (Himalayas + Tibet / Andes + Altiplano).
 			if !isOcean && !math.IsInf(distMtn[r], 1) {
 				d := distMtn[r]
 				if d < 0.36 {
@@ -1000,14 +1015,41 @@ func (m *Geo) assignRegionElevationTectonic() {
 						ridge = ridge*(1.0-0.22*hiDetailW) + fineRidge*(0.22*hiDetailW)
 					}
 					oro := strMtn[r] * (0.64*math.Exp(-d/0.055) + 0.22*math.Exp(-d/0.115))
-					h += oro * (0.35 + 0.95*ridge)
+					h += oro * (0.35 + 0.95*ridge) * marginRamp
+				}
+				// Broad flat-topped high plateau behind strong continent-continent collisions (Tibet/Altiplano).
+				if strMtn[r] > 0.62 && d < 0.26 {
+					pStr := (strMtn[r] - 0.62) / 0.38
+					pEnv := 1.0 / (1.0 + math.Exp((d-0.165)/0.032))
+					pNoise := 0.80 + 0.20*macroNoise.Eval3(px*4.0, py*4.0, pz*4.0)
+					h += 0.20 * pStr * pEnv * pNoise * marginRamp
 				}
 			}
 
-			// C. Deep oceanic subduction trenches & discrete volcanic island arcs.
+			// B2. Ancient weathered paleo-orogenies (Appalachians / Urals / Scottish Highlands).
+			if !isOcean {
+				pVec := vectors.Vec3{X: px, Y: py, Z: pz}
+				for i := range paleoArcs {
+					arc := &paleoArcs[i]
+					cdx, cdy, cdz := px-arc.center.X, py-arc.center.Y, pz-arc.center.Z
+					if cdx*cdx+cdy*cdy+cdz*cdz > arc.boundSq {
+						continue
+					}
+					d2 := distToSphereArcSq(pVec, arc.pts)
+					w2 := arc.width * arc.width
+					if d2 < w2*7.5 {
+						fold := 0.68 + 0.32*evalRidged3(mesoNoise, px*6.8, py*6.8, pz*6.8)
+						h += arc.height * math.Exp(-d2/w2) * fold * marginRamp
+					}
+				}
+			}
+
+			// C. Deep oceanic subduction trenches, discrete volcanic island arcs, shelf micro-islands & hotspots.
 			if isOcean && !math.IsInf(distTrench[r], 1) && distTrench[r] < 0.14 {
 				d := distTrench[r]
-				h -= 0.34 * strTrench[r] * math.Exp(-(d*d)/(0.024*0.024))
+				// Offset trench axis slightly offshore (~100 km) and ramp smoothly from 0 at dm=0.
+				dT := d - 0.016
+				h -= 0.34 * strTrench[r] * math.Exp(-(dT*dT)/(0.022*0.022)) * math.Tanh(dm/0.014)
 			}
 			if isOcean && !math.IsInf(distArc[r], 1) && distArc[r] < 0.12 {
 				d := distArc[r]
@@ -1021,15 +1063,45 @@ func (m *Geo) assignRegionElevationTectonic() {
 					h += 0.72 * arcEnv * t * t
 				}
 			}
-
-			// D. Divergent features: submerged mid-ocean ridges (with fracture-zone grain) & continental rift valleys.
-			if isOcean && !math.IsInf(distRidge[r], 1) && distRidge[r] < 0.22 {
-				d := distRidge[r]
-				nRidge := 0.75 + 0.5*fineNoise.Eval3(px*9.0, py*9.0, pz*9.0)
-				if hiDetailW > 0 {
-					nRidge += 0.22 * hiDetailW * microNoise.Eval3(px*28.0, py*28.0, pz*28.0)
+			// C2. Rifted continental shelf fragments & coastal islands (Mallorca / Corsica / British Isles).
+			if isOcean && hiDetailW > 0 && dm > 0.010 && dm < 0.125 {
+				shelfEnv := math.Sin(math.Pi * (dm - 0.010) / 0.115)
+				nFrag := fragNoise.Eval3(px*15.5+0.15*px, py*15.5-0.15*py, pz*15.5)
+				if nFrag > 0.36 {
+					t := math.Min(1.0, (nFrag-0.36)/0.42)
+					h += hiDetailW * 0.42 * shelfEnv * t * t
 				}
-				h += 0.22 * strRidge[r] * math.Exp(-d/0.050) * nRidge
+			}
+			// C3. Mantle-plume hotspot volcanic island & guyot seamount chains (Hawaii / Canaries / Azores).
+			if isOcean {
+				for i := range hotspots {
+					hs := &hotspots[i]
+					dx, dy, dz := px-hs.pos.X, py-hs.pos.Y, pz-hs.pos.Z
+					d2 := dx*dx + dy*dy + dz*dz
+					r2 := hs.radius * hs.radius
+					if d2 < r2*7.5 {
+						flank := 0.80 + 0.20*fineNoise.Eval3(px*26.0, py*26.0, pz*26.0)
+						h += hs.height * math.Exp(-d2/r2) * flank
+					}
+				}
+			}
+
+			// D. Divergent features: sqrt(age)-subsiding mid-ocean ridges with Atlantic-style
+			//    transform fracture zones, plus continental rift valleys with raised shoulders.
+			if isOcean && !math.IsInf(distRidge[r], 1) && distRidge[r] < 0.46 {
+				d := distRidge[r]
+				ageFrac := math.Sqrt(d / 0.46)
+				ridgeLift := 0.22 * strRidge[r] * math.Max(0, 1.0-ageFrac)
+				nRidge := 0.78 + 0.38*fineNoise.Eval3(px*9.0, py*9.0, pz*9.0)
+				if hiDetailW > 0 {
+					// Transform-fault fracture-zone scars cutting across the spreading ridge flanks.
+					pv := plateVecs[regPlate[r]]
+					proj := px*pv.Y - py*pv.X + pz*(pv.X-pv.Y)*0.5
+					fracture := math.Sin(proj*46.0 + 3.2*fineNoise.Eval3(px*8.0, py*8.0, pz*8.0))
+					ridgeLift += 0.026 * hiDetailW * strRidge[r] * math.Exp(-d/0.22) * fracture
+					nRidge += 0.20 * hiDetailW * microNoise.Eval3(px*28.0, py*28.0, pz*28.0)
+				}
+				h += ridgeLift * nRidge
 			}
 			if !isOcean && !math.IsInf(distRift[r], 1) && distRift[r] < 0.18 {
 				d := distRift[r]
@@ -1131,6 +1203,7 @@ func (m *Geo) assignRegionElevationTectonic() {
 	}
 
 	m.Elevation.SetValues(elevs)
+	m.RockHardness = m.buildDefaultRockHardness(elevs)
 }
 
 // assignRegionElevationLegacy preserves the original harmonic-distance elevation
@@ -1200,6 +1273,7 @@ func (m *Geo) assignRegionElevationLegacy() {
 	}
 
 	m.Elevation.SetValues(elevs)
+	m.RockHardness = m.buildDefaultRockHardness(elevs)
 }
 
 // GetTectonicActivity returns the tectonic activity for all regions at the given

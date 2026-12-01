@@ -38,7 +38,9 @@ const state = {
   showLandmarks: true,
   displayModeBorders: 5,
   timeOfDay: 12,
+  tileVersion: 0,
   isSimulating: false,
+  isCenturyRunning: false,
   simInterval: null,
   isWatchingWeather: false,
   weatherInterval: null
@@ -58,9 +60,10 @@ const map = L.map('map', {
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 new L.Hash(map);
 
-const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers}&trade={trade}&lakes={lakes}&shadows={shadows}&aspectshadows={aspectshadows}&t={t}', {
+const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers}&trade={trade}&lakes={lakes}&shadows={shadows}&aspectshadows={aspectshadows}&t={t}&v={v}', {
   attribution: '&copy; GenWorldVoronoi',
   maxZoom: 20, minZoom: 1, tms: true,
+  keepBuffer: 4,
   d: () => state.displayMode,
   vectors: () => state.drawVectorMode,
   rivers: () => state.drawRivers,
@@ -68,14 +71,19 @@ const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers
   lakes: () => state.drawLakes,
   shadows: () => state.drawShadows,
   aspectshadows: () => state.drawAspectShadows,
-  t: () => state.timeOfDay
+  t: () => state.timeOfDay,
+  v: () => state.tileVersion
 }).addTo(map);
 
-const geojsonLayer = L.geoJSON().addTo(map);
+const citiesLayer = L.layerGroup().addTo(map);
+const bordersLayer = L.layerGroup().addTo(map);
 const weatherLayer = L.layerGroup().addTo(map);
 const landmarksLayer = L.layerGroup().addTo(map);
 const storyTrailLayer = L.layerGroup().addTo(map);
 let focusMarker = null;
+let geojsonAbortCtrl = null;
+let geojsonDebounceTimer = null;
+let lastLoadedBorderMode = -1;
 
 function initUI() {
   const modeSelect = document.getElementById('displayModeSelect');
@@ -109,44 +117,63 @@ function initUI() {
 }
 
 // --- Epoch HUD Refresh ---
+function applyHUD(h) {
+  if (!h) return;
+  document.getElementById('hud-era').textContent = h.current_era || 'Age of First Hearths';
+  document.getElementById('hud-date').textContent = `Year ${h.year} · ${h.season} · ${h.houses || 0} Houses · ${h.total_people || 0} Souls`;
+  document.getElementById('hud-cities').textContent = `Cities: ${h.cities || 0}`;
+  document.getElementById('hud-magic').textContent = `Magic: ${h.magic_level || 'Subtle'}`;
+  document.getElementById('hud-weather').textContent = `${h.enso || 'Neutral'} · ${h.active_storms || 0} Storms`;
+  const crisesEl = document.getElementById('hud-crises');
+  const crisisParts = [];
+  if (h.active_wars > 0) crisisParts.push(`${h.active_wars} War${h.active_wars > 1 ? 's' : ''}`);
+  if (h.active_plagues > 0) crisisParts.push(`${h.active_plagues} Plague${h.active_plagues > 1 ? 's' : ''}`);
+  if (crisisParts.length) {
+    crisesEl.style.display = 'inline-flex';
+    crisesEl.textContent = crisisParts.join(' · ');
+  } else {
+    crisesEl.style.display = 'none';
+  }
+}
+
 async function refreshHUD() {
   try {
     const h = await fetch('api/hud').then(r => r.json());
-    document.getElementById('hud-era').textContent = h.current_era || 'Age of First Hearths';
-    document.getElementById('hud-date').textContent = `Year ${h.year} · ${h.season} · ${h.houses || 0} Houses · ${h.total_people || 0} Souls`;
-    document.getElementById('hud-cities').textContent = `Cities: ${h.cities || 0}`;
-    document.getElementById('hud-magic').textContent = `Magic: ${h.magic_level || 'Subtle'}`;
-    document.getElementById('hud-weather').textContent = `${h.enso || 'Neutral'} · ${h.active_storms || 0} Storms`;
-    const crisesEl = document.getElementById('hud-crises');
-    const crisisParts = [];
-    if (h.active_wars > 0) crisisParts.push(`${h.active_wars} War${h.active_wars > 1 ? 's' : ''}`);
-    if (h.active_plagues > 0) crisisParts.push(`${h.active_plagues} Plague${h.active_plagues > 1 ? 's' : ''}`);
-    if (crisisParts.length) {
-      crisesEl.style.display = 'inline-flex';
-      crisesEl.textContent = crisisParts.join(' · ');
-    } else {
-      crisesEl.style.display = 'none';
-    }
+    applyHUD(h);
   } catch (e) { /* non-fatal */ }
 }
 
 // --- Map Refresh & Layers ---
 function updateMap() {
   tl.redraw();
-  reloadGeoJSON();
+  reloadCities();
+  reloadBorders(true);
+  reloadWeather();
   reloadLandmarks();
   refreshHUD();
 }
 
-function reloadGeoJSON() {
-  geojsonLayer.clearLayers();
+function scheduleCitiesReload() {
+  if (geojsonDebounceTimer) clearTimeout(geojsonDebounceTimer);
+  geojsonDebounceTimer = setTimeout(() => {
+    geojsonDebounceTimer = null;
+    reloadCities();
+  }, 110);
+}
+
+function reloadCities() {
+  if (geojsonAbortCtrl) geojsonAbortCtrl.abort();
+  geojsonAbortCtrl = new AbortController();
+  const signal = geojsonAbortCtrl.signal;
+
   const bounds = map.getBounds();
   const zoom = map.getZoom();
   const params = `${zoom}/${bounds.getNorth()}/${bounds.getWest()}/${bounds.getSouth()}/${bounds.getEast()}`;
 
-  fetch(`geojson_cities/${params}`)
+  fetch(`geojson_cities/${params}`, { signal })
     .then(r => r.json())
     .then(data => {
+      citiesLayer.clearLayers();
       L.geoJSON(data, {
         filter: (feature) => {
           if (feature.properties.type === 'tribe') return state.drawTribes;
@@ -159,31 +186,55 @@ function reloadGeoJSON() {
           });
         },
         pointToLayer: (feature, latlng) => {
-          const isTribe = feature.properties.type === 'tribe';
-          const label = isTribe ? feature.properties.name : feature.properties.name;
-          const color = isTribe ? '#f3cf84' : (feature.properties.population > 0 ? '#f8fafc' : '#94a3b8');
-          const dot = isTribe ? '▲' : '●';
+          const fType = feature.properties.type || '';
+          const isTribe = fType === 'tribe';
+          const isAbandoned = fType === 'abandoned_settlement' || (!isTribe && (feature.properties.population || 0) === 0);
+          const isSettle = fType === 'settlement';
+          const label = feature.properties.name;
+          const color = isTribe ? '#f3cf84' : (isAbandoned ? '#94a3b8' : (isSettle ? '#cbd5e1' : '#f8fafc'));
+          const dot = isTribe ? '▲' : (isAbandoned ? '◇' : (isSettle ? '○' : '●'));
           return L.marker(latlng, {
             icon: L.divIcon({
-              className: 'text-labels' + (feature.properties.population > 0 || isTribe ? '' : ' grey'),
+              className: 'text-labels' + (isAbandoned ? ' grey' : ''),
               html: `<span style="color:${color}">${dot} ${escHtml(label)}</span>`
             })
           });
         }
-      }).addTo(geojsonLayer);
+      }).addTo(citiesLayer);
     })
     .catch(() => {});
+}
 
-  fetch(`geojson_borders/${params}?d=${state.displayModeBorders}`)
+function reloadBorders(force = false) {
+  if (state.displayModeBorders === 5) {
+    bordersLayer.clearLayers();
+    lastLoadedBorderMode = 5;
+    return;
+  }
+  if (!force && lastLoadedBorderMode === state.displayModeBorders) {
+    return;
+  }
+  const mode = state.displayModeBorders;
+  const bounds = map.getBounds();
+  const zoom = map.getZoom();
+  const params = `${zoom}/${bounds.getNorth()}/${bounds.getWest()}/${bounds.getSouth()}/${bounds.getEast()}`;
+
+  fetch(`geojson_borders/${params}?d=${mode}`)
     .then(r => r.json())
     .then(data => {
+      if (state.displayModeBorders !== mode) return;
+      bordersLayer.clearLayers();
+      lastLoadedBorderMode = mode;
       L.geoJSON(data, {
         style: { color: '#f3cf84', opacity: 0.35, weight: 1.2 }
-      }).addTo(geojsonLayer);
+      }).addTo(bordersLayer);
     })
     .catch(() => {});
+}
 
-  reloadWeather();
+function reloadGeoJSON() {
+  reloadCities();
+  reloadBorders(true);
 }
 
 function reloadWeather() {
@@ -333,65 +384,108 @@ async function showInfoPanel(props) {
     return;
   }
 
-  body.innerHTML = baseHtml + '<div class="ld-meta">Loading vernacular architecture, cuisine &amp; court...</div>';
+  body.innerHTML = baseHtml + '<div class="ld-meta">Loading settlement chronicle, architecture &amp; court...</div>';
   panel.classList.add('visible');
 
   try {
-    const det = await fetch(`api/city_detail?name=${encodeURIComponent(props.name)}`).then(r => {
+    const q = new URLSearchParams();
+    if (props.id !== undefined && props.id !== null) q.set('id', String(props.id));
+    if (props.name) q.set('name', props.name);
+    const det = await fetch(`api/city_detail?${q.toString()}`).then(r => {
       if (!r.ok) throw new Error('no detail');
       return r.json();
     });
     const dyes = (det.dyes || []).filter(d => d && d.name);
     const rulerHtml = det.ruler
       ? `<span class="ld-link" onclick="openPersonBio(${det.ruler.id})">${escHtml(det.ruler.title ? det.ruler.title + ' ' : '')}${escHtml(det.ruler.name)}</span>`
-      : 'Vacant';
+      : (det.abandoned ? 'None (Deserted)' : 'Vacant');
     const courtHtml = (det.court || []).length
       ? det.court.map(cm => `
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:3px;">
             <span><strong>${escHtml(cm.title)}:</strong> <span class="ld-link" onclick="openPersonBio(${cm.person_id})">${escHtml(cm.name)}</span></span>
             <span class="ld-badge ${cm.agenda==='Benevolent'?'triumphant':(cm.agenda==='Conspiring'||cm.agenda==='Corrupting'?'tragic':'')}">${escHtml(cm.agenda)}</span>
           </div>`).join('')
-      : '<div class="ld-meta">No royal advisors appointed yet.</div>';
+      : (det.abandoned ? '' : '<div class="ld-meta">No royal advisors appointed yet.</div>');
+
+    const statusBadge = det.abandoned
+      ? `<span class="ld-badge tragic">◇ Abandoned${det.abandoned_year ? ` · Yr ${det.abandoned_year}` : ''}</span>`
+      : (det.entity_kind === 'settlement' ? `<span class="ld-badge">○ Settlement</span>` : '');
+
+    let fateHtml = '';
+    if (det.abandoned || det.ruin) {
+      const ruin = det.ruin;
+      const cause = det.abandon_cause || (ruin && ruin.fall_cause) || 'abandoned to the wilds';
+      const yr = det.abandoned_year || (ruin && ruin.fall_year);
+      fateHtml = `
+        <div class="info-fate">
+          <div class="ld-section-lbl" style="margin:0 0 4px 0; color:#fca5a5;">◇ Fate &amp; Ruins</div>
+          <div><strong>Abandoned${yr ? ` in Year ${yr}` : ''}:</strong> ${escHtml(cause)}.</div>
+          ${ruin && ruin.lore ? `<div class="ld-meta" style="margin-top:3px;"><em>${escHtml(ruin.name)} (${escHtml(ruin.age_kind)}):</em> ${escHtml(ruin.lore)}</div>` : ''}
+          ${ruin && ruin.explored && ruin.discovery_summary ? `<div class="ld-meta" style="margin-top:3px; color:var(--gold-bright);">Explored by ${escHtml(ruin.explorer_name || 'expedition')}: ${escHtml(ruin.discovery_summary)}</div>` : ''}
+        </div>`;
+    }
+
+    const histEntries = det.history || [];
+    const historyHtml = histEntries.length
+      ? `<div class="info-history-list">${histEntries.map(ev => `
+          <div class="info-history-item">
+            <span class="info-history-yr">Yr ${ev.year}</span>
+            <span class="info-history-type">${escHtml(ev.type || 'event')}</span>
+            <div class="info-history-msg">${escHtml(ev.msg)}</div>
+          </div>`).join('')}</div>`
+      : '<div class="ld-meta">No chronicles recorded at this location yet.</div>';
 
     body.innerHTML = `
       <div style="display:flex; gap:5px; flex-wrap:wrap;">
-        <span class="ld-badge epic">${escHtml(det.climate || props.biome || 'City')}</span>
+        ${statusBadge}
+        <span class="ld-badge epic">${escHtml(det.climate || props.biome || 'Location')}</span>
         <span class="ld-badge">${escHtml(det.culture_name || props.culture || '')}</span>
         ${det.ley > 0.45 ? `<span class="ld-badge magic">Ley ${det.ley.toFixed(2)}</span>` : ''}
         ${(det.active_plagues || []).map(pl => `<span class="ld-badge tragic">☣ ${escHtml(pl)}</span>`).join('')}
         ${(det.wonders || []).map(w => `<span class="ld-badge triumphant">★ ${escHtml(w)}</span>`).join('')}
       </div>
+      ${fateHtml}
       ${det.culture_id !== undefined ? `
         <div class="ld-arch-row" style="margin:2px 0;">
           <img src="api/cultures/${det.culture_id}/arch.svg" alt="${escHtml(det.culture_name)} architecture" style="width:126px; height:94px;" />
           <div style="flex:1;">
             <div style="font-weight:700; color:var(--gold-bright); font-size:0.8rem;">${escHtml(det.arch_style || 'Vernacular Hall')}</div>
-            <div class="ld-meta" style="margin-top:2px;">Pop ${(det.population || 0).toLocaleString()} · Founded Yr ${det.founded || 0}</div>
+            <div class="ld-meta" style="margin-top:2px;">Pop ${(det.population || 0).toLocaleString()}${det.founded ? ` · Founded Yr ${det.founded}` : ''}</div>
             <div class="ld-meta">Skies: ${escHtml(det.weather || 'calm')}</div>
             ${det.feast_dish ? `<div class="ld-meta" style="color:var(--ink-body); margin-top:3px;"><strong>Table:</strong> ${escHtml(det.feast_dish)} &amp; ${escHtml(det.signature_drink || '')}</div>` : ''}
           </div>
         </div>` : ''}
       ${dyes.length ? `<div>${dyes.map(d => `<span class="ld-swatch"><span class="ld-dot" style="background:${escHtml(d.hex)}"></span>${escHtml(d.name)}</span>`).join('')}</div>` : ''}
       ${det.flavor_text ? `<div class="info-flavor">${escHtml(det.flavor_text)}</div>` : ''}
+      ${(!det.abandoned || det.ruler) ? `
       <div>
         <div class="ld-section-lbl" style="margin-top:2px;">Seat of Power</div>
         <div class="info-row"><span class="info-label">Ruler</span><span>${rulerHtml}</span></div>
         ${courtHtml}
-      </div>
+      </div>` : ''}
+      ${props.cloudCover !== undefined ? `
       <div>
         <div class="ld-section-lbl">Atmosphere &amp; Economy</div>
         <div class="info-row"><span class="info-label">Clouds / Sun / Yield</span><span>${Math.round((props.cloudCover||0)*100)}% / ${Math.round((props.sunlight||0)*100)}% / ${Math.round((props.harvestYield||1)*100)}%</span></div>
         <div class="info-row"><span class="info-label">Agri / Trade / Res</span><span>${(props.agriculture||0).toFixed(2)} / ${(props.trade||0).toFixed(2)} / ${(props.resources||0).toFixed(2)}</span></div>
+      </div>` : ''}
+      <div>
+        <div class="ld-section-lbl">Chronicle &amp; History (${histEntries.length})</div>
+        ${historyHtml}
       </div>
     `;
   } catch (e) {
-    // Fallback for settlements not in Cities slice.
-    body.innerHTML = baseHtml + (props.flavortext ? `<div class="info-flavor">${escHtml(props.flavortext)}</div>` : '');
+    // Fallback if location lookup fails.
+    const fbHist = (props.history || []).map(h => `<div class="info-history-item"><div class="info-history-msg">${escHtml(h)}</div></div>`).join('');
+    body.innerHTML = baseHtml + (props.flavortext ? `<div class="info-flavor">${escHtml(props.flavortext)}</div>` : '') +
+      (fbHist ? `<div><div class="ld-section-lbl">Chronicle &amp; History</div><div class="info-history-list">${fbHist}</div></div>` : '');
   }
 }
 
 // --- Event Listeners ---
-map.on('moveend zoomend', reloadGeoJSON);
+// Note: in Leaflet every zoom already triggers 'moveend' once the animation finishes.
+// Debouncing + AbortController prevents request pileups during rapid panning/zooming.
+map.on('moveend', scheduleCitiesReload);
 
 const sidebar = document.getElementById('sidebar');
 function toggleDock() {
@@ -403,7 +497,7 @@ document.getElementById('btn-close-info').onclick = () => document.getElementByI
 document.getElementById('hud-clear-trail').onclick = clearStoryTrail;
 
 document.getElementById('displayModeSelect').onchange = (e) => { state.displayMode = parseInt(e.target.value, 10); updateMap(); };
-document.getElementById('borderSelect').onchange = (e) => { state.displayModeBorders = parseInt(e.target.value, 10); reloadGeoJSON(); };
+document.getElementById('borderSelect').onchange = (e) => { state.displayModeBorders = parseInt(e.target.value, 10); reloadBorders(true); };
 document.getElementById('vectorSelect').onchange = (e) => { state.drawVectorMode = parseInt(e.target.value, 10); updateMap(); };
 
 function setupToggle(id, prop, callback = updateMap) {
@@ -425,18 +519,90 @@ setupToggle('btn-landmarks', 'showLandmarks', reloadLandmarks);
 
 function doTickYear() {
   fetch('tick_year').then(() => {
+    state.tileVersion++;
     updateMap();
     if (window.legendsDrawerOpen && window.legendsDrawerOpen()) window.loadLegendsTab();
   });
 }
 function doTickCentury() {
-  fetch('tick_century').then(() => {
-    updateMap();
-    if (window.legendsDrawerOpen && window.legendsDrawerOpen()) window.loadLegendsTab();
-  });
+  if (state.isCenturyRunning) return;
+  state.isCenturyRunning = true;
+
+  const track = document.getElementById('hud-progress-track');
+  const bar = document.getElementById('hud-progress-bar');
+  const hudBtn = document.getElementById('hud-tick-century');
+  const dockBtn = document.getElementById('btn-tick-century');
+  const origHudHtml = hudBtn ? hudBtn.innerHTML : '';
+  const origDockHtml = dockBtn ? dockBtn.innerHTML : '';
+
+  const setBusyUI = (done, total) => {
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    if (track) track.classList.add('active');
+    if (bar) bar.style.width = `${pct}%`;
+    if (hudBtn) {
+      hudBtn.classList.add('busy');
+      hudBtn.disabled = true;
+      hudBtn.textContent = `+${done}/${total}y`;
+    }
+    if (dockBtn) {
+      dockBtn.classList.add('busy');
+      dockBtn.disabled = true;
+      dockBtn.textContent = `+${done}/${total}y`;
+    }
+  };
+
+  const finishUI = () => {
+    state.isCenturyRunning = false;
+    if (hudBtn) {
+      hudBtn.classList.remove('busy');
+      hudBtn.disabled = false;
+      hudBtn.innerHTML = origHudHtml;
+    }
+    if (dockBtn) {
+      dockBtn.classList.remove('busy');
+      dockBtn.disabled = false;
+      dockBtn.innerHTML = origDockHtml;
+    }
+    setTimeout(() => {
+      if (track) track.classList.remove('active');
+      if (bar) bar.style.width = '0%';
+    }, 350);
+  };
+
+  setBusyUI(0, 100);
+
+  if (typeof EventSource !== 'undefined') {
+    const es = new EventSource('tick_century_stream?years=100');
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        applyHUD(msg);
+        setBusyUI(msg.done || 0, msg.total || 100);
+        if (msg.finished) {
+          es.close();
+          state.tileVersion++;
+          updateMap();
+          if (window.legendsDrawerOpen && window.legendsDrawerOpen()) window.loadLegendsTab();
+          finishUI();
+        }
+      } catch (e) { /* ignore malformed chunk */ }
+    };
+    es.onerror = () => {
+      es.close();
+      finishUI();
+      refreshHUD();
+    };
+  } else {
+    fetch('tick_century').then(() => {
+      state.tileVersion++;
+      updateMap();
+      if (window.legendsDrawerOpen && window.legendsDrawerOpen()) window.loadLegendsTab();
+      finishUI();
+    }).catch(() => finishUI());
+  }
 }
 
-document.getElementById('btn-tick-day').onclick = () => { fetch('tick_day?days=2').then(() => updateMap()); };
+document.getElementById('btn-tick-day').onclick = () => { fetch('tick_day?days=2').then(() => { state.tileVersion++; updateMap(); }); };
 document.getElementById('btn-tick-year').onclick = doTickYear;
 document.getElementById('hud-tick-year').onclick = doTickYear;
 document.getElementById('btn-tick-century').onclick = doTickCentury;
@@ -450,7 +616,7 @@ document.getElementById('btn-watch-weather').onclick = () => {
   if (state.isWatchingWeather) {
     txt.innerText = 'Stop';
     state.weatherInterval = setInterval(() => {
-      fetch('tick_day?days=2').then(() => { tl.redraw(); reloadWeather(); refreshHUD(); });
+      fetch('tick_day?days=2').then(() => { state.tileVersion++; tl.redraw(); reloadWeather(); refreshHUD(); });
     }, 650);
   } else {
     txt.innerText = 'Watch';
@@ -486,7 +652,7 @@ timeRange.oninput = (e) => {
   timeLabel.innerText = `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
   state.timeOfDay = val;
 };
-timeRange.onchange = () => { fetch(`set_hour_of_day/${state.timeOfDay}`).then(() => updateMap()); };
+timeRange.onchange = () => { fetch(`set_hour_of_day/${state.timeOfDay}`).then(() => { state.tileVersion++; updateMap(); }); };
 
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
@@ -515,7 +681,9 @@ document.addEventListener('keydown', (e) => {
 
 // Boot map & HUD
 initUI();
-reloadGeoJSON();
+reloadCities();
+reloadBorders(true);
+reloadWeather();
 reloadLandmarks();
 refreshHUD();
 

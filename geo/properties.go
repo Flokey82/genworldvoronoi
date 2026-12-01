@@ -25,74 +25,76 @@ type RegProperty struct {
 	OnIsland            bool // true if the region is on an island
 }
 
-// GetRegPropertyFunc returns a function that returns the properties of a region.
-// NOTE: This is probably a very greedy function.
+// GetRegPropertyFunc returns a cached, thread-safe function that returns the properties of a region.
 func (m *Geo) GetRegPropertyFunc() func(int) RegProperty {
-	// TODO: Add chance of tropical storms, wildfires, etc.
-	disasterFunc := m.GetGeoDisasterFunc()
-	steepness := m.GetSteepness()
-	elevs := m.Elevation.GetValues()
-	rains := m.Rainfall.GetValues()
-	inlandValleyFunc := m.GetFitnessInlandValleys()
-	biomeFunc := m.GetRegWhittakerModBiomeFunc()
-	var oceanRegs, volcanoRegs, riverRegs, faultlineRegs []int
-	stopOcean := make(map[int]bool)
-	for r := 0; r < m.SphereMesh.NumRegions; r++ {
-		if elevs[r] <= 0 {
-			oceanRegs = append(oceanRegs, r)
-			stopOcean[r] = true
-		}
-		if m.RegionIsVolcano[r] {
-			volcanoRegs = append(volcanoRegs, r)
-		}
-		if m.IsRegBigRiver(r) {
-			riverRegs = append(riverRegs, r)
-		}
-		if m.RegionCompression[r] != 0 {
-			faultlineRegs = append(faultlineRegs, r)
-		}
-	}
-	distOcean := m.AssignDistanceField(oceanRegs, m.RegionIsMountain)
-	distMountain := m.AssignDistanceField(m.Mountain_r, stopOcean)
-	distVolcano := m.AssignDistanceField(volcanoRegs, stopOcean)
-	distRiver := m.AssignDistanceField(riverRegs, stopOcean)
-	distFaultline := m.AssignDistanceField(faultlineRegs, stopOcean)
-	return func(id int) RegProperty {
-		// Make sure that we do not have more than 2 neighbours that has a lower elevation.
-		// ... because a valley should be surrounded by mountains.
-		isValley := inlandValleyFunc(id) > 0.8
-		if isValley {
-			var count int
-			for _, n := range m.GetRegNeighbors(id) {
-				if elevs[n] > elevs[id] {
-					continue
-				}
-				count++
-				if count > 2 {
-					isValley = false
-					break
-				}
+	m.regPropOnce.Do(func() {
+		// TODO: Add chance of tropical storms, wildfires, etc.
+		disasterFunc := m.GetGeoDisasterFunc()
+		steepness := m.GetSteepness()
+		elevs := m.Elevation.GetValues()
+		rains := m.Rainfall.GetValues()
+		inlandValleyFunc := m.GetFitnessInlandValleys()
+		biomeFunc := m.GetRegWhittakerModBiomeFunc()
+		var oceanRegs, volcanoRegs, riverRegs, faultlineRegs []int
+		stopOcean := make(map[int]bool)
+		for r := 0; r < m.SphereMesh.NumRegions; r++ {
+			if elevs[r] <= 0 {
+				oceanRegs = append(oceanRegs, r)
+				stopOcean[r] = true
+			}
+			if m.RegionIsVolcano[r] {
+				volcanoRegs = append(volcanoRegs, r)
+			}
+			if m.IsRegBigRiver(r) {
+				riverRegs = append(riverRegs, r)
+			}
+			if m.RegionCompression[r] != 0 {
+				faultlineRegs = append(faultlineRegs, r)
 			}
 		}
+		distOcean := m.AssignDistanceField(oceanRegs, m.RegionIsMountain)
+		distMountain := m.AssignDistanceField(m.Mountain_r, stopOcean)
+		distVolcano := m.AssignDistanceField(volcanoRegs, stopOcean)
+		distRiver := m.AssignDistanceField(riverRegs, stopOcean)
+		distFaultline := m.AssignDistanceField(faultlineRegs, stopOcean)
+		m.regPropFunc = func(id int) RegProperty {
+			// Make sure that we do not have more than 2 neighbours that has a lower elevation.
+			// ... because a valley should be surrounded by mountains.
+			isValley := inlandValleyFunc(id) > 0.8
+			if isValley {
+				var count int
+				for _, n := range m.GetRegNeighbors(id) {
+					if elevs[n] > elevs[id] {
+						continue
+					}
+					count++
+					if count > 2 {
+						isValley = false
+						break
+					}
+				}
+			}
 
-		return RegProperty{
-			ID:                  id,
-			Elevation:           elevs[id],
-			Steepness:           steepness[id],
-			Biome:               biomeFunc(id),
-			DistanceToCoast:     distOcean[id],
-			DistanceToMountain:  distMountain[id],
-			DistanceToRiver:     distRiver[id],
-			DistanceToVolcano:   distVolcano[id],
-			DistanceToFaultline: distFaultline[id],
-			Temperature:         m.GetRegTemperature(id),
-			Rainfall:            rains[id],
-			Danger:              disasterFunc(id),
-			HasWaterfall:        m.RegionIsWaterfall[id],
-			IsValley:            isValley,
-			OnIsland:            m.LandmassSize[m.Landmasses[id]] < 15, // TODO: This should use actual geographical area.
+			return RegProperty{
+				ID:                  id,
+				Elevation:           elevs[id],
+				Steepness:           steepness[id],
+				Biome:               biomeFunc(id),
+				DistanceToCoast:     distOcean[id],
+				DistanceToMountain:  distMountain[id],
+				DistanceToRiver:     distRiver[id],
+				DistanceToVolcano:   distVolcano[id],
+				DistanceToFaultline: distFaultline[id],
+				Temperature:         m.GetRegTemperature(id),
+				Rainfall:            rains[id],
+				Danger:              disasterFunc(id),
+				HasWaterfall:        m.RegionIsWaterfall[id],
+				IsValley:            isValley,
+				OnIsland:            m.LandmassSize[m.Landmasses[id]] < 15, // TODO: This should use actual geographical area.
+			}
 		}
-	}
+	})
+	return m.regPropFunc
 }
 
 // Landmark feature types.

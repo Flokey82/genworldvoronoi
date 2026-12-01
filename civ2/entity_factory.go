@@ -55,11 +55,17 @@ func (m *Civ) NewSettlement(region int, population int, culture *Culture) *Settl
 			ConstructionQueue: NewConstructionQueue(),
 			Military:          NewMilitary(),
 		},
+		Founded: m.Geo.Calendar.GetYear(),
 	}
 	m.Settlements.PlaceObjectAt(s, region)
 	s.AddRegion(region)
 	s.Leadership = m.genLeadership(s)
-	m.History.AddEvent(HistoryEventFounding, fmt.Sprintf("The settlement of %s was founded.", s.Name), s.Ref())
+	m.History.AddCausalEvent(HistoryEventFounding, fmt.Sprintf("The settlement of %s was founded.", s.Name), s.Ref(), EventMeta{
+		RegionID:     region,
+		Participants: []ObjectReference{s.Ref()},
+		Tags:         []string{"founding"},
+		DramaWeight:  2.0,
+	})
 	return s
 }
 

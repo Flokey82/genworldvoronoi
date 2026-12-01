@@ -3,6 +3,7 @@ package civ2
 import (
 	"fmt"
 	"log"
+	"math"
 	"math/rand"
 )
 
@@ -141,14 +142,32 @@ func (m *Civ) completeSettle(t *Tribe) {
 	if s := m.Settlements.GetAt(t.RegionID); s != nil {
 		// There is already a settlement in the region.
 		// We will merge the tribe with the settlement.
-		// If the settlement is abandoned, we will rename it.
-		if s.Population == 0 {
+		// If the settlement is abandoned, we will rename it and record its rebirth.
+		wasAbandoned := s.Population == 0
+		oldName := s.Name
+		if wasAbandoned {
 			s.Name = t.Culture.Language.MakeCityName() + " (resettled)"
 			s.Culture = t.Culture
+			s.AbandonedYear = 0
+			s.AbandonCause = ""
 		}
-		s.Population += t.Population
+		incomingPop := t.Population
+		s.Population += incomingPop
 		t.Population = 0
-		log.Printf("tribe %d has settled in region %d (merged with settlement)", t.ID, t.RegionID)
+		if wasAbandoned {
+			m.History.AddCausalEvent(HistoryEventFounding, fmt.Sprintf("The abandoned ruins of %s were resettled by %s (%d souls) and reborn as %s.", oldName, t.Name(), incomingPop, s.Name), s.Ref(), EventMeta{
+				RegionID:     s.ID,
+				Participants: []ObjectReference{s.Ref(), t.Ref()},
+				Tags:         []string{"founding", "resettlement"},
+				DramaWeight:  4.0,
+			})
+		} else {
+			m.History.AddCausalEvent(HistoryEventFounding, fmt.Sprintf("%s (%d souls) joined the settlement of %s.", t.Name(), incomingPop, s.Name), s.Ref(), EventMeta{
+				RegionID:     s.ID,
+				Participants: []ObjectReference{s.Ref(), t.Ref()},
+				DramaWeight:  2.0,
+			})
+		}
 
 		// Remove the tribe.
 		m.Tribes.RemoveObject(t)
@@ -156,13 +175,23 @@ func (m *Civ) completeSettle(t *Tribe) {
 		// There is already a city in the region.
 		// We will merge the tribe with the city.
 		// If the city is abandoned, we will rename it.
-		if c.Population == 0 {
+		wasAbandoned := c.Population == 0
+		oldName := c.Name
+		if wasAbandoned {
 			c.Name = t.Culture.Language.MakeCityName() + " (resettled)"
 			c.Culture = t.Culture
 		}
-		c.Population += t.Population
+		incomingPop := t.Population
+		c.Population += incomingPop
 		t.Population = 0
-		log.Printf("tribe %d has settled in region %d (merged with city)", t.ID, t.RegionID)
+		if wasAbandoned {
+			m.History.AddCausalEvent(HistoryEventFounding, fmt.Sprintf("The fallen city of %s was resettled by %s (%d souls) and reborn as %s.", oldName, t.Name(), incomingPop, c.Name), c.Ref(), EventMeta{
+				RegionID:     c.ID,
+				Participants: []ObjectReference{c.Ref(), t.Ref()},
+				Tags:         []string{"founding", "resettlement"},
+				DramaWeight:  4.5,
+			})
+		}
 
 		// Remove the tribe.
 		m.Tribes.RemoveObject(t)
@@ -170,21 +199,29 @@ func (m *Civ) completeSettle(t *Tribe) {
 		// No settlement or city in the region.
 		// Create a new settlement.
 		settlement := t.ToSettlement(t.Population)
+		settlement.Founded = m.Geo.Calendar.GetYear()
 		if t.Culture != nil {
 			// Calculate distance to origin.
 			dist := m.GetDistance(t.Culture.ID, t.RegionID) * unitDistToKm
 			if dist > 500.0 {
 				settlement.Culture = t.Culture.Fork(t.RegionID)
 				m.Cultures.PlaceObjectAt(settlement.Culture, t.RegionID)
-				log.Printf("tribe %d has forked its culture (dist %.2f km)", t.ID, dist)
 			} else {
 				settlement.Culture = t.Culture
-				log.Printf("tribe %d has retained its culture (dist %.2f km)", t.ID, dist)
 			}
 		}
 		settlement.GoverningPeople = newGoverningPeople()
 		m.Settlements.PlaceObjectAt(settlement, t.RegionID)
-		log.Printf("tribe %d has settled in region %d (new settlement)", t.ID, t.RegionID)
+		originNote := ""
+		if t.Origin != nil {
+			originNote = fmt.Sprintf(" from %s", t.Origin.Name)
+		}
+		m.History.AddCausalEvent(HistoryEventFounding, fmt.Sprintf("Settlers of %s%s founded the settlement of %s (%d souls).", t.Name(), originNote, settlement.Name, settlement.Population), settlement.Ref(), EventMeta{
+			RegionID:     settlement.ID,
+			Participants: []ObjectReference{settlement.Ref(), t.Ref()},
+			Tags:         []string{"founding"},
+			DramaWeight:  2.8,
+		})
 
 		// Remove the tribe.
 		m.Tribes.RemoveObject(t)
@@ -251,38 +288,66 @@ func optAbandonedSettlements(m *Civ, r int) (float64, bool) {
 
 // TODO: Introduce options that can be passed to the findSettleRegionFor function.
 func (m *Civ) findSettleRegionFor(srcReg, settleSize int, maxRadius float64, opts ...findSettleOpt) (int, bool) {
-	scores := m.CalcCityScore(func(r int) float64 {
-		// Check distance and avoid other tribes, settlements, cities.
-		if dist := m.GetDistance(srcReg, r); dist > maxRadius ||
-			m.Tribes.GetIDAt(r) != -1 ||
-			m.hasPopulatedSettlement(r) || m.hasPopulatedCity(r) {
-			return -1.0
-		}
+	// Fast local bounded BFS from srcReg stopping at maxRadius (~150 regions instead of
+	// running a full 1M-region CalcCityScore + global BFS on every colony search!).
+	elevs := m.Elevation.GetValues()
+	visited := make(map[int]bool, 256)
+	queue := make([]int, 0, 256)
+	queue = append(queue, srcReg)
+	visited[srcReg] = true
 
-		// Check the options.
-		multiplier := 1.0
-		for _, opt := range opts {
-			score, ok := opt(m, r)
-			if !ok {
-				return -1.0
-			}
-			multiplier += score
-		}
-
-		maxPop := float64(m.calcMaxPopPerRegion(r)) * (1 - m.SoilExhaustion[r])
-		if maxPop < float64(settleSize) {
-			return -1.0
-		}
-		return maxPop * multiplier * float64(m.ResourceLocations.SumValueOfRegion(r))
-	}, func() []int { return []int{srcReg} })
-
-	// Find the region with the highest fitness score.
 	bestScore := 0.0
 	bestRegion := -1
-	for r, s := range scores {
-		if s > bestScore {
-			bestScore = s
-			bestRegion = r
+	outR := make([]int, 0, 8)
+	const maxVisited = 2048
+
+	for head := 0; head < len(queue) && len(visited) < maxVisited; head++ {
+		cur := queue[head]
+		for _, nb := range m.SphereMesh.R_circulate_r(outR[:0], cur) {
+			if visited[nb] {
+				continue
+			}
+			dist := m.GetDistance(srcReg, nb)
+			if dist > maxRadius {
+				continue
+			}
+			visited[nb] = true
+			queue = append(queue, nb)
+
+			if elevs[nb] <= 0 || m.Waterpool[nb] > 0 {
+				continue
+			}
+			if m.Tribes.GetIDAt(nb) != -1 || m.hasPopulatedSettlement(nb) || m.hasPopulatedCity(nb) {
+				continue
+			}
+			multiplier := 1.0
+			okOpt := true
+			for _, opt := range opts {
+				sc, ok := opt(m, nb)
+				if !ok {
+					okOpt = false
+					break
+				}
+				multiplier += sc
+			}
+			if !okOpt {
+				continue
+			}
+			maxPop := float64(m.calcMaxPopPerRegion(nb)) * (1 - m.SoilExhaustion[nb])
+			if maxPop < float64(settleSize) {
+				continue
+			}
+			resSum := float64(m.ResourceLocations.SumValueOfRegion(nb))
+			if resSum <= 0 {
+				resSum = 1.0
+			}
+			// Prefer farther out within maxRadius (mirrors previous distance-field preference).
+			distWeight := 0.35 + 0.65*(dist/math.Max(maxRadius, 1e-6))
+			score := maxPop * multiplier * resSum * distWeight
+			if score > bestScore {
+				bestScore = score
+				bestRegion = nb
+			}
 		}
 	}
 	return bestRegion, bestRegion != -1

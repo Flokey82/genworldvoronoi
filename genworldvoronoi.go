@@ -23,6 +23,16 @@ type Map struct {
 	riverCacheOnce sync.Once
 	cachedRivers   []cachedRiverChain
 
+	// Tile rendering & GeoJSON acceleration caches (lazily initialized, thread-safe).
+	triGridOnce   sync.Once
+	triGrid       *triSpatialGrid
+	regTempOnce   sync.Once
+	regTempCache  []float32
+	baseAtlasOnce sync.Once
+	baseAtlas     *equirectBaseAtlas
+	borderCacheMu sync.RWMutex
+	borderCache   map[int][]byte
+
 	// *TileCache
 	// CoarseMeshes []*SphereMesh // Coarse meshes for each zoom level.
 }
@@ -112,6 +122,14 @@ func (m *Map) Tick() {
 	m.Geo.Tick()
 	m.Bio.Tick()
 	m.Civ.Tick()
+	// Invalidate dynamic political/cultural border GeoJSON caches (empires, city-states, cultures).
+	m.borderCacheMu.Lock()
+	if m.borderCache != nil {
+		delete(m.borderCache, 0)
+		delete(m.borderCache, 1)
+		delete(m.borderCache, 2)
+	}
+	m.borderCacheMu.Unlock()
 }
 
 /*

@@ -2,9 +2,9 @@ package civ2
 
 import (
 	"container/heap"
-	"log"
 	"math"
 	"sort"
+
 	"github.com/Flokey82/genworldvoronoi/geo"
 )
 
@@ -15,8 +15,6 @@ func (m *Civ) tickCityStates(nDays int) {
 			continue
 		}
 
-		log.Printf("City state %d", cs.ID)
-		
 		// Centralized economic tick.
 		m.tickEconomyBase(cs, nDays)
 
@@ -26,17 +24,20 @@ func (m *Civ) tickCityStates(nDays int) {
 		// Tick leadership.
 		m.tickLeadership(cs, nDays)
 
-		// We might expand or contract our influence.
-		// (Expansion happens globally after this loop for all city states at once)
-
 		// We might found an empire.
 		if m.Empires.GetAt(cs.ID) == nil && cs.Capital.Population > 10000 {
 			m.foundEmpire(cs)
 		}
 	}
-	
-	// Recalculate territories globally to simulate border pressure and natural boundaries.
-	m.recalcCityStatesTerritoriesBounded()
+
+	// Recalculate bounded city-state territories when count changes or every 10 years
+	// (avoids redundant 1M-region Dijkstra flood-fills every single year during century ticks).
+	curYear := m.Geo.Calendar.GetYear()
+	if m.lastCSCount != len(m.CityStates.Objects) || curYear-m.lastCSExpYr >= 10 || m.lastCSExpYr == 0 {
+		m.recalcCityStatesTerritoriesBounded()
+		m.lastCSExpYr = curYear
+		m.lastCSCount = len(m.CityStates.Objects)
+	}
 }
 
 func (m *Civ) recalcCityStatesTerritoriesBounded() {

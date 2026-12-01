@@ -9,10 +9,14 @@ func (m *Civ) tickCultures(nDays int) {
 	// Clean up the cultures.
 	m.Cultures.Clean()
 
-	// Re-expand culture territories when culture count changes or every 5 years
-	// (avoids redundant O(N log N) Dijkstra flood-fills every single year).
+	// Re-expand culture territories and refresh 1M-region stats when culture count changes
+	// or every 10 years (avoids 1M-region scans & Dijkstra every single year!).
 	curYear := m.Geo.Calendar.GetYear()
-	if m.lastCultCount != len(m.Cultures.Objects) || curYear-m.lastCultExpYr >= 5 || m.lastCultExpYr == 0 {
+	needsRefresh := m.lastCultCount != len(m.Cultures.Objects) ||
+		curYear-m.lastCultExpYr >= 10 ||
+		m.lastCultExpYr == 0 ||
+		m.cachedCultStats == nil
+	if needsRefresh {
 		m.Cultures.ResetRegions()
 		seeds := make([]int, 0, len(m.Cultures.Objects))
 		for _, c := range m.Cultures.Objects {
@@ -21,17 +25,22 @@ func (m *Civ) tickCultures(nDays int) {
 		m.expandCultures(seeds)
 		m.lastCultExpYr = curYear
 		m.lastCultCount = len(m.Cultures.Objects)
-	}
-	m.refreshAllCultureMaterials()
+		m.refreshAllCultureMaterials()
 
-	// Aggregate region stats and region lists for all cultures in a single O(NumRegions) pass.
-	allStats := m.getAllCultureRegionStats()
-	regByCult := make(map[int][]int, len(m.Cultures.Objects))
-	for r, cid := range m.Cultures.Regions {
-		if cid >= 0 {
-			regByCult[cid] = append(regByCult[cid], r)
+		// Aggregate region stats and a bounded representative region sample per culture once!
+		m.cachedCultStats = m.getAllCultureRegionStats()
+		sample := make(map[int][]int, len(m.Cultures.Objects))
+		const maxSamplePerCult = 128
+		for r, cid := range m.Cultures.Regions {
+			if cid >= 0 && len(sample[cid]) < maxSamplePerCult {
+				sample[cid] = append(sample[cid], r)
+			}
 		}
+		m.cachedCultSample = sample
 	}
+
+	allStats := m.cachedCultStats
+	regByCult := m.cachedCultSample
 	for _, c := range m.Cultures.Objects {
 		stats := allStats[c.GetID()]
 		if stats == nil {

@@ -21,9 +21,10 @@ import (
 )
 
 var (
-	worldmap  *genworldvoronoi.Map
-	worldMu   sync.RWMutex
-	tileCache = newTilePNGCache(512)
+	worldmap       *genworldvoronoi.Map
+	worldMu        sync.RWMutex
+	tileCache      = newTilePNGCache(4096)
+	fastPNGEncoder = png.Encoder{CompressionLevel: png.BestSpeed}
 )
 
 type tilePNGCache struct {
@@ -80,6 +81,7 @@ var (
 	jitter                  float64 = 0.0
 	useGlobe                bool    = false
 	useEarth                bool    = false
+	enableIceAge            bool    = true
 	earthTopoPath           string  = ""
 	earthBathyPath          string  = ""
 	numCities               int     = 150
@@ -111,6 +113,7 @@ func init() {
 	flag.IntVar(&numVolcanoes, "num_volcanoes", numVolcanoes, "number of volcanoes")
 	flag.BoolVar(&useGlobe, "use_globe", useGlobe, "use 3D globe")
 	flag.BoolVar(&useEarth, "earth", useEarth, "use Earth topography instead of procedural plate tectonics")
+	flag.BoolVar(&enableIceAge, "ice_age", enableIceAge, "enable Pleistocene Ice Age glacial carving, fjords & moraines on procedural worlds")
 	flag.StringVar(&earthTopoPath, "earth_topo", earthTopoPath, "equirectangular Earth topography PNG/JPEG (e.g. NASA GEBCO)")
 	flag.StringVar(&earthBathyPath, "earth_bathy", earthBathyPath, "equirectangular Earth bathymetry PNG/JPEG paired with -earth_topo")
 	flag.Float64Var(&jitter, "jitter", jitter, "jitter")
@@ -148,6 +151,7 @@ func main() {
 	cfg.GeoConfig.NumVolcanoes = numVolcanoes
 	cfg.GeoConfig.Jitter = jitter
 	cfg.GeoConfig.UseEarth = useEarth
+	cfg.GeoConfig.EnableIceAge = enableIceAge
 	cfg.GeoConfig.EarthTopoPath = earthTopoPath
 	cfg.GeoConfig.EarthBathyPath = earthBathyPath
 	cfg.CivConfig.NumCities = numCities
@@ -185,6 +189,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	tWarm := time.Now()
+	sp.WarmTileCaches()
+	log.Println("Warmed tile caches in ", time.Since(tWarm).String())
 	worldmap = sp
 
 	// Start the server.
@@ -197,6 +204,7 @@ func main() {
 	router.HandleFunc("/geojson_borders/{z}/{la1}/{lo1}/{la2}/{lo2}", geoJSONBorderHandler)
 	router.HandleFunc("/set_hour_of_day/{t}", setHourOfDayHandler)
 	router.HandleFunc("/tick_century", tickCenturyHandler)
+	router.HandleFunc("/tick_century_stream", tickCenturyStreamHandler)
 	router.HandleFunc("/tick_year", tickYearHandler)
 	router.HandleFunc("/tick_day", tickDayHandler)
 	router.HandleFunc("/api/weather", apiWeatherHandler)
@@ -235,7 +243,7 @@ func main() {
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      120 * time.Second,
+		WriteTimeout:      300 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	log.Println("Listening on http://localhost:3333")
@@ -327,6 +335,79 @@ func tickCenturyHandler(res http.ResponseWriter, req *http.Request) {
 	writeJSON(res, map[string]any{"year": year})
 }
 
+func tickCenturyStreamHandler(res http.ResponseWriter, req *http.Request) {
+	totalYears := 100
+	if yStr := req.URL.Query().Get("years"); yStr != "" {
+		if parsed, err := strconv.Atoi(yStr); err == nil && parsed > 0 {
+			totalYears = parsed
+			if totalYears > 500 {
+				totalYears = 500
+			}
+		}
+	}
+
+	flusher, ok := res.(http.Flusher)
+	if !ok {
+		http.Error(res, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	res.Header().Set("Content-Type", "text/event-stream")
+	res.Header().Set("Cache-Control", "no-cache")
+	res.Header().Set("Connection", "keep-alive")
+	res.Header().Set("X-Accel-Buffering", "no")
+
+	sendEvent := func(done int, finished bool) bool {
+		worldMu.RLock()
+		payload := buildHudPayloadLocked()
+		worldMu.RUnlock()
+		payload["done"] = done
+		payload["total"] = totalYears
+		payload["finished"] = finished
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(res, "data: %s\n\n", data); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	// Send immediate initial progress event (0/100) so the UI progress bar activates instantly.
+	if !sendEvent(0, false) {
+		return
+	}
+
+	const batchSize = 2
+	for done := 0; done < totalYears; {
+		if req.Context().Err() != nil {
+			tileCache.clear()
+			return
+		}
+		step := batchSize
+		if done+step > totalYears {
+			step = totalYears - done
+		}
+		worldMu.Lock()
+		for i := 0; i < step; i++ {
+			worldmap.Tick()
+			worldmap.Geo.Calendar.TickYear()
+		}
+		worldMu.Unlock()
+		done += step
+
+		finished := done >= totalYears
+		if finished {
+			tileCache.clear()
+		}
+		if !sendEvent(done, finished) {
+			return
+		}
+	}
+}
+
 func tickYearHandler(res http.ResponseWriter, req *http.Request) {
 	worldMu.Lock()
 	worldmap.Tick()
@@ -416,14 +497,24 @@ func tileHandler(res http.ResponseWriter, req *http.Request) {
 	cacheKey := fmt.Sprintf("%d/%d/%d/%d/%d/%t/%t/%t/%t/%t", tileZ, tileX, tileY, displayMode, vectorMode, rivers, trade, lakes, shadows, aspectshadows)
 	if cached, ok := tileCache.get(cacheKey); ok {
 		res.Header().Set("Content-Type", "image/png")
+		res.Header().Set("Cache-Control", "public, max-age=300")
 		res.Header().Set("Content-Length", strconv.Itoa(len(cached)))
 		_, _ = res.Write(cached)
+		return
+	}
+
+	// Skip rendering if the browser already canceled this off-screen tile during fast panning.
+	if req.Context().Err() != nil {
 		return
 	}
 
 	worldMu.RLock()
 	img := worldmap.GetTile(tileX, tileY, tileZ, displayMode, vectorMode, rivers, trade, lakes, shadows, aspectshadows)
 	worldMu.RUnlock()
+
+	if req.Context().Err() != nil {
+		return
+	}
 
 	pngBytes, err := encodePNG(img)
 	if err != nil {
@@ -432,13 +523,14 @@ func tileHandler(res http.ResponseWriter, req *http.Request) {
 	}
 	tileCache.put(cacheKey, pngBytes)
 	res.Header().Set("Content-Type", "image/png")
+	res.Header().Set("Cache-Control", "public, max-age=300")
 	res.Header().Set("Content-Length", strconv.Itoa(len(pngBytes)))
 	_, _ = res.Write(pngBytes)
 }
 
 func encodePNG(img image.Image) ([]byte, error) {
-	buffer := new(bytes.Buffer)
-	if err := png.Encode(buffer, img); err != nil {
+	buffer := bytes.NewBuffer(make([]byte, 0, 64*1024))
+	if err := fastPNGEncoder.Encode(buffer, img); err != nil {
 		return nil, err
 	}
 	return buffer.Bytes(), nil
@@ -1104,8 +1196,7 @@ func apiPacksPreviewHandler(res http.ResponseWriter, req *http.Request) {
 	})
 }
 
-func apiHudHandler(res http.ResponseWriter, req *http.Request) {
-	worldMu.RLock()
+func buildHudPayloadLocked() map[string]any {
 	snap := worldmap.GetWeatherSnapshot()
 	eras := worldmap.Civ.ComputeEras()
 	curEra := "Age of First Hearths"
@@ -1150,70 +1241,142 @@ func apiHudHandler(res http.ResponseWriter, req *http.Request) {
 	} else if snap.ClimateAnomaly < -0.35 {
 		enso = "La Niña (Cool)"
 	}
-	payload := map[string]any{
-		"year":           snap.Year,
-		"day_of_year":    snap.DayOfYear,
-		"season":         season,
-		"current_era":    curEra,
-		"magic_level":    worldmap.Civ.MagicLevel.String(),
-		"enso":           enso,
-		"active_storms":  len(snap.Storms),
+	return map[string]any{
+		"year":            snap.Year,
+		"day_of_year":     snap.DayOfYear,
+		"season":          season,
+		"current_era":     curEra,
+		"magic_level":     worldmap.Civ.MagicLevel.String(),
+		"enso":            enso,
+		"active_storms":   len(snap.Storms),
 		"active_droughts": len(snap.Droughts),
-		"active_wars":    activeWars,
-		"active_plagues": activePlagues,
-		"cities":         len(worldmap.Civ.Cities.Objects),
-		"cultures":       len(worldmap.Civ.Cultures.Objects),
-		"houses":         len(worldmap.Civ.Houses),
-		"wonders":        len(worldmap.Civ.Wonders),
-		"living_people":  livingP,
-		"total_people":   totalP,
-		"total_events":   totalEv,
-		"enabled_packs":  enabledPacks,
+		"active_wars":     activeWars,
+		"active_plagues":  activePlagues,
+		"cities":          len(worldmap.Civ.Cities.Objects),
+		"cultures":        len(worldmap.Civ.Cultures.Objects),
+		"houses":          len(worldmap.Civ.Houses),
+		"wonders":         len(worldmap.Civ.Wonders),
+		"living_people":   livingP,
+		"total_people":    totalP,
+		"total_events":    totalEv,
+		"enabled_packs":   enabledPacks,
 	}
+}
+
+func apiHudHandler(res http.ResponseWriter, req *http.Request) {
+	worldMu.RLock()
+	payload := buildHudPayloadLocked()
 	worldMu.RUnlock()
 	writeJSON(res, payload)
 }
 
 func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 	name := strings.TrimSpace(req.URL.Query().Get("name"))
-	worldMu.RLock()
-	var target *civ2.City
-	for _, c := range worldmap.Civ.Cities.Objects {
-		if strings.EqualFold(c.Name, name) {
-			target = c
-			break
+	cleanName := strings.TrimSuffix(name, " (settlement)")
+	idStr := strings.TrimSpace(req.URL.Query().Get("id"))
+	reqID := -1
+	if idStr != "" {
+		if parsed, err := strconv.Atoi(idStr); err == nil {
+			reqID = parsed
 		}
 	}
-	if target == nil {
+
+	worldMu.RLock()
+	var targetCity *civ2.City
+	var targetSettle *civ2.Settlement
+
+	if reqID >= 0 {
+		targetCity = worldmap.Civ.Cities.GetAt(reqID)
+		if targetCity == nil {
+			targetSettle = worldmap.Civ.Settlements.GetAt(reqID)
+		}
+	}
+	if targetCity == nil && targetSettle == nil && name != "" {
+		for _, c := range worldmap.Civ.Cities.Objects {
+			if strings.EqualFold(c.Name, name) || strings.EqualFold(c.Name, cleanName) {
+				targetCity = c
+				break
+			}
+		}
+	}
+	if targetCity == nil && targetSettle == nil && name != "" {
+		for _, s := range worldmap.Civ.Settlements.Objects {
+			if strings.EqualFold(s.Name, name) || strings.EqualFold(s.Name, cleanName) {
+				targetSettle = s
+				break
+			}
+		}
+	}
+
+	if targetCity == nil && targetSettle == nil {
 		worldMu.RUnlock()
-		http.Error(res, "city not found", http.StatusNotFound)
+		http.Error(res, "location not found", http.StatusNotFound)
 		return
 	}
 
+	var (
+		regionID      int
+		locName       string
+		entityKind    string
+		population    int
+		founded       int64
+		abandonedYear int64
+		abandonCause  string
+		culture       *civ2.Culture
+		gov           *civ2.GoverningPeople
+		flavorText    string
+	)
+	if targetCity != nil {
+		regionID = targetCity.ID
+		locName = targetCity.Name
+		entityKind = "city"
+		population = targetCity.Population
+		founded = targetCity.Founded
+		culture = targetCity.Culture
+		gov = targetCity.GoverningPeople
+		flavorText = worldmap.Civ.GenerateCityFlavorText(targetCity)
+	} else {
+		regionID = targetSettle.ID
+		locName = targetSettle.Name
+		entityKind = "settlement"
+		population = targetSettle.Population
+		founded = targetSettle.Founded
+		abandonedYear = targetSettle.AbandonedYear
+		abandonCause = targetSettle.AbandonCause
+		culture = targetSettle.Culture
+		gov = targetSettle.GoverningPeople
+		flavorText = worldmap.Civ.GenerateCityFlavorText(targetSettle)
+	}
+	abandoned := population == 0 || strings.Contains(strings.ToLower(locName), "(abandoned)")
+
 	var lat, lon float64
-	if target.ID >= 0 && target.ID < len(worldmap.Geo.LatLon) {
-		lat, lon = worldmap.Geo.LatLon[target.ID][0], worldmap.Geo.LatLon[target.ID][1]
+	if regionID >= 0 && regionID < len(worldmap.Geo.LatLon) {
+		lat, lon = worldmap.Geo.LatLon[regionID][0], worldmap.Geo.LatLon[regionID][1]
 	}
 	ley := 0.0
-	if target.ID >= 0 && target.ID < len(worldmap.Geo.LeyIntensity) {
-		ley = worldmap.Geo.LeyIntensity[target.ID]
+	if regionID >= 0 && regionID < len(worldmap.Geo.LeyIntensity) {
+		ley = worldmap.Geo.LeyIntensity[regionID]
 	}
 
 	payload := map[string]any{
-		"id":          target.ID,
-		"name":        target.Name,
-		"population":  target.Population,
-		"founded":     target.Founded,
-		"lat":         lat,
-		"lon":         lon,
-		"climate":     string(worldmap.Civ.ClassifyRegionClimate(target.ID)),
-		"weather":     worldmap.Geo.WeatherAtmospherePhrase(target.ID),
-		"flavor_text": worldmap.Civ.GenerateCityFlavorText(target),
-		"ley":         ley,
+		"id":             regionID,
+		"name":           locName,
+		"entity_kind":    entityKind,
+		"population":     population,
+		"founded":        founded,
+		"abandoned":      abandoned,
+		"abandoned_year": abandonedYear,
+		"abandon_cause":  abandonCause,
+		"lat":            lat,
+		"lon":            lon,
+		"climate":        string(worldmap.Civ.ClassifyRegionClimate(regionID)),
+		"weather":        worldmap.Geo.WeatherAtmospherePhrase(regionID),
+		"flavor_text":    flavorText,
+		"ley":            ley,
 	}
 
-	if target.Culture != nil {
-		c := target.Culture
+	if culture != nil {
+		c := culture
 		payload["culture_id"] = c.ID
 		payload["culture_name"] = c.Name
 		if c.Architecture != nil {
@@ -1230,10 +1393,10 @@ func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	// Ruler & Court advisors for this city!
-	if target.GoverningPeople != nil {
-		if target.GoverningPeople.Leadership != nil && target.GoverningPeople.Leadership.Leader != nil {
-			ldr := target.GoverningPeople.Leadership.Leader
+	// Ruler & Court advisors for this city or settlement!
+	if gov != nil {
+		if gov.Leadership != nil && gov.Leadership.Leader != nil {
+			ldr := gov.Leadership.Leader
 			payload["ruler"] = map[string]any{
 				"id":    ldr.ID,
 				"name":  ldr.Name(),
@@ -1241,7 +1404,7 @@ func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 				"alive": !ldr.Dead(),
 			}
 		}
-		if target.GoverningPeople.Court != nil {
+		if gov.Court != nil {
 			type cmDTO struct {
 				PersonID int    `json:"person_id"`
 				Name     string `json:"name"`
@@ -1250,7 +1413,7 @@ func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 				Agenda   string `json:"agenda"`
 			}
 			var advisors []cmDTO
-			for _, cm := range target.GoverningPeople.Court.Members {
+			for _, cm := range gov.Court.Members {
 				if cm != nil && cm.Person != nil && !cm.Person.Dead() {
 					advisors = append(advisors, cmDTO{
 						PersonID: cm.Person.ID,
@@ -1267,7 +1430,7 @@ func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 
 	var wonders []string
 	for _, w := range worldmap.Civ.Wonders {
-		if w.RegionID == target.ID {
+		if w.RegionID == regionID {
 			wonders = append(wonders, w.Name)
 		}
 	}
@@ -1277,7 +1440,7 @@ func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 	for _, pl := range worldmap.Civ.Plagues {
 		if pl.Active {
 			for _, cid := range pl.InfectedCityIDs {
-				if cid == target.ID {
+				if cid == regionID {
 					activePlagues = append(activePlagues, pl.Name)
 					break
 				}
@@ -1285,6 +1448,57 @@ func apiCityDetailHandler(res http.ResponseWriter, req *http.Request) {
 		}
 	}
 	payload["active_plagues"] = activePlagues
+
+	// Attach any matching Ruin record at this region (for abandoned settlements / fallen cities).
+	for _, ru := range worldmap.Civ.Ruins {
+		if ru.RegionID == regionID {
+			payload["ruin"] = map[string]any{
+				"name":              ru.Name,
+				"age_kind":          ru.AgeKind,
+				"former_city_name":  ru.FormerCityName,
+				"fall_cause":        ru.CauseOfFall,
+				"fall_year":         ru.FallYear,
+				"lore":              ru.Lore,
+				"buried_relic_name": ru.BuriedRelicName,
+				"explored":          ru.Explored,
+				"explorer_name":     ru.ExplorerName,
+				"discovery_summary": ru.DiscoverySummary,
+			}
+			if abandonCause == "" && ru.CauseOfFall != "" {
+				payload["abandon_cause"] = ru.CauseOfFall
+			}
+			if abandonedYear == 0 && ru.FallYear != 0 {
+				payload["abandoned_year"] = ru.FallYear
+			}
+			break
+		}
+	}
+
+	// Collect full chronological location history (founding, resettlements, disasters, abandonment, leaders, trade, etc.).
+	type histDTO struct {
+		Year int64    `json:"year"`
+		Type string   `json:"type"`
+		Msg  string   `json:"msg"`
+		Tags []string `json:"tags,omitempty"`
+	}
+	locEvents := worldmap.Civ.History.GetLocationHistory(regionID)
+	// Cap to the most recent 60 events while keeping chronological order (and always preserving the founding event).
+	if len(locEvents) > 60 {
+		trimmed := make([]*civ2.Event, 0, 60)
+		trimmed = append(trimmed, locEvents[0])
+		trimmed = append(trimmed, locEvents[len(locEvents)-59:]...)
+		locEvents = trimmed
+	}
+	histList := make([]histDTO, 0, len(locEvents))
+	for _, ev := range locEvents {
+		histList = append(histList, histDTO{
+			Year: ev.Year,
+			Type: ev.Type,
+			Msg:  ev.Msg,
+			Tags: ev.Tags,
+		})
+	}
+	payload["history"] = histList
 
 	worldMu.RUnlock()
 	writeJSON(res, payload)

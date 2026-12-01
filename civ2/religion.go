@@ -99,15 +99,15 @@ func (m *Civ) tickReligions(nDays int) {
 	if len(m.Religions.Objects) == 0 {
 		return
 	}
-	changed := false
 	for _, r := range m.Religions.Objects {
-		if m.tickReligion(r, nDays) {
-			changed = true
-		}
+		m.tickReligion(r, nDays)
 	}
-	// Re-expand religions only when something changed or periodically (every 10 years).
-	if changed || m.Geo.Calendar.GetYear()%10 == 0 {
+	// Re-expand religions only when a new religion forms (schism) or every 10 years.
+	curYear := m.Geo.Calendar.GetYear()
+	if m.lastRelCount != len(m.Religions.Objects) || curYear-m.lastRelExpYr >= 10 || m.lastRelExpYr == 0 {
 		m.ExpandReligions()
+		m.lastRelExpYr = curYear
+		m.lastRelCount = len(m.Religions.Objects)
 	}
 }
 

@@ -388,13 +388,13 @@ func (m *Geo) TickWeather(days int) []StormStrike {
 	for d := 0; d < days; d++ {
 		ws.Day++
 		ws.DayOfYear = ((ws.DayOfYear) % 365) + 1
-		dayStrikes := ws.stepOneDay()
+		dayStrikes := ws.stepOneDay(true)
 		strikes = append(strikes, dayStrikes...)
 	}
 	return strikes
 }
 
-func (ws *WeatherState) stepOneDay() []StormStrike {
+func (ws *WeatherState) stepOneDay(updateClouds bool) []StormStrike {
 	// 1. Evolve multi-year ENSO-like climate anomaly (AR(1), ~2.5-year persistence).
 	ws.ClimateAnomaly = 0.998*ws.ClimateAnomaly + ws.rng.NormFloat64()*0.035
 	if ws.ClimateAnomaly > 1.0 {
@@ -462,7 +462,9 @@ func (ws *WeatherState) stepOneDay() []StormStrike {
 	ws.Storms = activeStorms
 
 	// 5. Semi-Lagrangian advection of the 144×72 cloud deck + storm/drought forcing.
-	ws.advectClouds()
+	if updateClouds {
+		ws.advectClouds()
+	}
 
 	return strikes
 }
@@ -720,10 +722,14 @@ func (ws *WeatherState) advectClouds() {
 			// Relax smoothly toward climatological cloud cover.
 			c := (1.0-relaxRate)*advected + relaxRate*ws.BaseCloudGrid[j][i]
 
-			// Add storm spiral cloud shields.
+			// Add storm spiral cloud shields (cheap latitude reject skips ~85% of trig calls!).
 			for _, st := range ws.Storms {
+				maxD := st.RadiusDeg * 2.2
+				if math.Abs(lat-st.Lat) > maxD {
+					continue
+				}
 				d := angularDistDeg(lat, lon, st.Lat, st.Lon)
-				if d < st.RadiusDeg*2.2 {
+				if d < maxD {
 					r2 := (d * d) / (st.RadiusDeg * st.RadiusDeg)
 					c += 0.58 * st.Intensity * math.Exp(-r2)
 				}
@@ -731,8 +737,12 @@ func (ws *WeatherState) advectClouds() {
 
 			// Clear skies inside blocking-high drought domes.
 			for _, dr := range ws.Droughts {
+				maxD := dr.RadiusDeg * 1.8
+				if math.Abs(lat-dr.Lat) > maxD {
+					continue
+				}
 				d := angularDistDeg(lat, lon, dr.Lat, dr.Lon)
-				if d < dr.RadiusDeg*1.8 {
+				if d < maxD {
 					r2 := (d * d) / (dr.RadiusDeg * dr.RadiusDeg)
 					c -= 0.45 * dr.Severity * math.Exp(-r2)
 				}
@@ -767,7 +777,7 @@ func (m *Geo) SimulateYearWeather() YearWeatherSummary {
 		}
 		for s := 0; s < 3; s++ {
 			ws.Day++
-			strikes = append(strikes, ws.stepOneDay()...)
+			strikes = append(strikes, ws.stepOneDay(false)...)
 		}
 		// Age drought zones by the remaining ~27 days of the month.
 		kept := ws.Droughts[:0]
@@ -779,6 +789,8 @@ func (m *Geo) SimulateYearWeather() YearWeatherSummary {
 		}
 		ws.Droughts = kept
 	}
+	// Refresh the global cloud deck once at year end (36x faster century simulation!).
+	ws.advectClouds()
 
 	droughtCopies := make([]DroughtZone, len(ws.Droughts))
 	for i, dr := range ws.Droughts {

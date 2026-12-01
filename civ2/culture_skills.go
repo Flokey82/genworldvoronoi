@@ -1,7 +1,6 @@
 package civ2
 
 import (
-	"log"
 	"github.com/Flokey82/genworldvoronoi/geo"
 )
 
@@ -165,10 +164,6 @@ func cultureTypeToStartingSkills(t CultureType) []*Skill {
 }
 
 func (m *Civ) developSkills(c *Culture, stats *regionStats, nDays int) {
-	// Log the stats.
-	log.Printf("Culture %d has %d regions, %d rivers, %d lakes, %d coastal regions",
-		c.ID, stats.numRegions, stats.numRiver, stats.numLake, stats.numCoastal)
-
 	// If we have no regions, we skip the culture.
 	if stats.numRegions == 0 {
 		return
@@ -197,7 +192,6 @@ Bla:
 			continue Bla
 		}
 		if m.Rand.Intn(365)*2 < nDays {
-			log.Printf("Culture %d has developed skill %s", c.ID, s.Name)
 			c.Skills = append(c.Skills, s)
 			// We only develop one skill per tick.
 			return

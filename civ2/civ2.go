@@ -6,7 +6,6 @@ import (
 	"github.com/Flokey82/genworldvoronoi/bio"
 	"github.com/Flokey82/genworldvoronoi/contentpacks"
 	"github.com/Flokey82/genworldvoronoi/geo"
-	"github.com/Flokey82/go_gens/genlanguage"
 )
 
 const (
@@ -84,9 +83,17 @@ type Civ struct {
 	RecentDisasters []DisasterRecord
 	GOAPArcs        []*GOAPArc // Dynamic Goal-Oriented Action Planning character schemes & quests
 	nextGOAPArcID   int
-	lastCultExpYr   int64
-	lastCultCount  int
-	Relationships  map[ObjectReference]map[ObjectReference]int
+	lastCultExpYr    int64
+	lastCultCount    int
+	lastCSExpYr      int64
+	lastCSCount      int
+	lastEmpExpYr     int64
+	lastEmpCount     int
+	lastRelExpYr     int64
+	lastRelCount     int
+	cachedCultStats  map[int]*regionStats
+	cachedCultSample map[int][]int
+	Relationships    map[ObjectReference]map[ObjectReference]int
 	disasterFunc   func(int) geo.GeoDisasterChance
 
 	*History
@@ -156,16 +163,11 @@ func (m *Civ) GenerateCivilization() {
 
 	useBiomes := false
 
-	// Find the best places for the cradle of civilization.
-	// Since we only have one species for now (humans), we will just start
-	// with a 'steppe' region, and then expand from there incrementally.
-	// Now we pick a suitable region to start with (steppe/grassland).
-	bestRegions := m.pickNCradlesOfCivilization(m.NumTribes, useBiomes)
-
-	// Initial population.
 	const initialPopulation = 100
 	const initialCityPopulation = 1000
-	const initialSettlementPopulation = 500
+
+	// Build shared O(N) hydro-geographic context once for fast, realistic city placement.
+	placeCtx := m.buildCityPlacementContext()
 
 	// Wrap all seeding and floodfill logic in the Legacy toggle.
 	if m.SeedEntities {
@@ -175,23 +177,13 @@ func (m *Civ) GenerateCivilization() {
 			log.Printf("Placed %d cultures", len(m.Cultures.Objects))
 		}
 
-
+		// 1. Place primary metropolises at premier estuaries, sheltered bays, river confluences & valleys.
 		if m.NumCities > 0 {
-			cityRegions := m.pickNCradlesOfCivilization(m.NumCities, useBiomes)
-			for _, r := range cityRegions {
-				// Find a culture for the city or create a new one.
-				culture := m.GetCulture(r)
-				if culture == nil {
-					lang := genlanguage.GenLanguage(int64(m.getNextFactionID()))
-					culture = m.newCulture(r, lang, m.cultureFunc(r))
-				}
-				m.NewCity(r, initialCityPopulation, culture)
-			}
-			log.Printf("Placed %d cities", len(m.Cities.Objects))
+			m.placePrimaryCities(m.NumCities, initialCityPopulation, placeCtx)
 		}
 
-		// 1b. Pre-seed specialized cities if requested.
-		m.placeSpecializedCities(initialCityPopulation)
+		// 1b. Pre-seed specialized hinterland & chokepoint cities (farming, oases, mines, quarries, trade hubs).
+		m.placeSpecializedCitiesSmart(initialCityPopulation, placeCtx)
 
 		// 2. Pre-seed empires if requested.
 		if m.NumEmpires > 0 {
@@ -268,13 +260,15 @@ func (m *Civ) GenerateCivilization() {
 	}
 
 	// 4. Start with some nomadic tribes.
-	bestRegions = m.pickNCradlesOfCivilization(m.NumTribes, useBiomes)
-	for _, bestRegion := range bestRegions {
-		if m.Cities.GetAt(bestRegion) != nil || m.Settlements.GetAt(bestRegion) != nil {
-			continue // Already a city or settlement.
+	if m.NumTribes > 0 {
+		bestRegions := m.pickNCradlesOfCivilization(m.NumTribes, useBiomes)
+		for _, bestRegion := range bestRegions {
+			if m.Cities.GetAt(bestRegion) != nil || m.Settlements.GetAt(bestRegion) != nil {
+				continue // Already a city or settlement.
+			}
+			// Start with one tribe.
+			m.NewTribe(bestRegion, initialPopulation)
 		}
-		// Start with one tribe.
-		m.NewTribe(bestRegion, initialPopulation)
 	}
 	log.Printf("Placed %d tribes", len(m.Tribes.Objects))
 

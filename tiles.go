@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"log"
 	"math"
 	"sort"
 
@@ -323,9 +322,14 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 			}
 		}
 
-		// Calculate the min and maxElevs elevation.
+		// Calculate the min and maxElevs elevation (reuse cached bounds for DisplayModeDefault!).
 		maxElevs := m.Elevation.Max
-		minVal, maxVal := utils.MinMax(vals)
+		var minVal, maxVal float64
+		if displayMode == DisplayModeDefault {
+			minVal, maxVal = m.Elevation.Min, m.Elevation.Max
+		} else {
+			minVal, maxVal = utils.MinMax(vals)
+		}
 		colorFunc = func(i int, n float64) color.Color {
 			// Calculate the color of the region.
 			elev := elevs[i]
@@ -359,20 +363,26 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 	// Convert into degrees.
 	distRegionDeg := distRegion * 180 / math.Pi
 
-	// Calculate the bounds of the tile.
+	// Calculate the bounds of the tile with tight exact padding (reliefPad pixels + ~3.5 mesh cells).
 	tbb := newTileBoundingBox(x, y, zoom)
 	la1, lo1, la2, lo2 := tbb.toLatLon()
-	zoomDiv := float64(zoom)
-	if zoomDiv < 1 {
-		zoomDiv = 1
+	padFrac := float64(reliefPad+2) / float64(tileSize)
+	latMargin := (la2-la1)*padFrac + distRegionDeg*3.5
+	maxAbsLat := math.Max(math.Abs(la1), math.Abs(la2))
+	cosLat := math.Cos(math.Min(85.0, maxAbsLat) * math.Pi / 180.0)
+	lonMargin := (lo2-lo1)*padFrac + (distRegionDeg*3.5)/math.Max(0.12, cosLat)
+	if latMargin > 20.0 {
+		latMargin = 20.0
 	}
-	latLonMargin := math.Max(20/zoomDiv, distRegionDeg*10)
+	if lonMargin > 30.0 {
+		lonMargin = 30.0
+	}
 
 	// Calculate the bounds with margin for the tile.
-	la1Margin := la1 - latLonMargin //math.Max(-90, math.Min(90, la1-latLonMargin))
-	la2Margin := la2 + latLonMargin //math.Max(-90, math.Min(90, la2+latLonMargin))
-	lo1Margin := lo1 - latLonMargin
-	lo2Margin := lo2 + latLonMargin
+	la1Margin := la1 - latMargin
+	la2Margin := la2 + latMargin
+	lo1Margin := lo1 - lonMargin
+	lo2Margin := lo2 + lonMargin
 
 	// Check if we are within the tile with a small margin, taking
 	// into account that we might have wrapped around the world.
@@ -405,6 +415,9 @@ func (m *Map) GetTile(x, y, zoom, displayMode, vectorMode int, drawRivers, drawT
 		la1Margin, lo1Margin, la2Margin, lo2Margin, lo1, lo2, dx, dy2,
 		isLatLonInBounds,
 	)
+	if reliefSurf != nil {
+		defer reliefSurf.release()
+	}
 	reliefRendered := reliefSurf != nil
 
 	// Get all regions that are within the tile bounds (needed for Voronoi fallback or vector overlays).
@@ -764,10 +777,16 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 	}
 	lbb := latLonBounds{la1, lo1, la2, lo2}
 
-	// Get the last settled year.
-	maxSettled := utils.MaxArray(m.Settled)
+	// Get the last settled year in O(cities) instead of scanning all 1M regions!
+	var maxSettled int64
+	for _, c := range m.Cities.Objects {
+		if c.Founded > maxSettled {
+			maxSettled = c.Founded
+		}
+	}
 
 	biomeFunc := m.GetRegWhittakerModBiomeFunc()
+	fitnessFunc := m.GetFitnessCityDefault()
 	// Get the max elevation values.
 	elev := m.Elevation.GetValues()
 	maxElev := m.Elevation.Max
@@ -794,11 +813,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		showNumCities = 10 * (1 << uint(zoom))
 	}
 
-	log.Printf("Showing up to %d cities at zoom level %d", showNumCities, zoom)
-	var numCitiesInTile int
-
 	// Loop through all the cities and check if they are within the tile.
-	// TODO: Just show the largest cities for lower zoom levels.
 	for idx, c := range sortedCities {
 		if idx >= showNumCities {
 			break
@@ -835,7 +850,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f.SetProperty("population", c.Population)
 		f.SetProperty("maxpop", c.MaxPopulation)
 		f.SetProperty("agriculture", m.AgricultureScore[c.ID])
-		f.SetProperty("trade", m.GetFitnessCityDefault()(c.ID))
+		f.SetProperty("trade", fitnessFunc(c.ID))
 		f.SetProperty("settled", maxSettled-c.Founded)
 		temperature := m.GetRegTemperature(c.ID)
 		precip := geo.MaxPrecipitation * moists[c.ID] / maxMois
@@ -849,7 +864,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f.SetProperty("drought", m.GetDroughtSeverity(c.ID))
 		f.SetProperty("harvestYield", m.GetHarvestMultiplier(c.ID))
 		f.SetProperty("coordinates", fmt.Sprintf("lat %.2f, lon %.2f", cLat, cLon))
-		f.SetProperty("flavortext", m.GenerateCityFlavorText(c))
+		// Note: full city flavor text is fetched lazily on click via /api/city_detail.
 		var sName string
 		for _, sp := range m.Species.GetAt(c.ID) {
 			sName += sp.Name + ", "
@@ -879,12 +894,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f.SetProperty("resources", float64(len(resources)))
 
 		geoJSON.AddFeature(f)
-		numCitiesInTile++
 	}
-
-	var numSettlementsInTile int
-
-	log.Printf("%d out of %d cities in tile", len(geoJSON.Features), len(m.Cities.Objects))
 
 	// Add settlements to the GeoJSON.
 	for _, s := range m.Settlements.Objects {
@@ -900,10 +910,19 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f := geojson.NewPointFeature([]float64{sLon, sLat})
 		f.SetProperty("id", s.ID)
 		f.SetProperty("name", s.Name+" (settlement)")
-		f.SetProperty("culture", fmt.Sprintf("%s (%s)", s.Culture.Name, s.Culture.Type))
+		if s.Population == 0 {
+			f.SetProperty("type", "abandoned_settlement")
+		} else {
+			f.SetProperty("type", "settlement")
+		}
+		if s.Culture != nil {
+			f.SetProperty("culture", fmt.Sprintf("%s (%s)", s.Culture.Name, s.Culture.Type))
+		}
 		if r := m.GetReligion(s.ID); r != nil {
 			f.SetProperty("religion", r.Name)
-			f.SetProperty("deity", r.Deity.FullName())
+			if r.Deity != nil {
+				f.SetProperty("deity", r.Deity.FullName())
+			}
 		}
 		if e := m.GetEmpire(s.ID); e != nil {
 			f.SetProperty("empire", e.Name)
@@ -912,15 +931,15 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 			f.SetProperty("citystate", cs.Capital.Name)
 		}
 		f.SetProperty("population", s.Population)
-		//f.SetProperty("maxpop", s.MaxPopulation)
-		//f.SetProperty("settled", maxSettled-s.Founded)
+		f.SetProperty("founded", s.Founded)
+		f.SetProperty("abandoned_year", s.AbandonedYear)
+		f.SetProperty("abandon_cause", s.AbandonCause)
 		temperature := m.GetRegTemperature(s.ID)
 		precip := geo.MaxPrecipitation * moists[s.ID] / maxMois
 		elev := geo.MaxAltitudeFactor * elev[s.ID] / maxElev
 		f.SetProperty("biome", genbiome.WhittakerModBiomeToString(biomeFunc(s.ID))+
 			fmt.Sprintf(" (%.1f°C, %.1fdm, %.1fm)", temperature, precip, elev))
 		f.SetProperty("coordinates", fmt.Sprintf("lat %.2f, lon %.2f", sLat, sLon))
-		f.SetProperty("flavortext", m.GenerateCityFlavorText(s))
 
 		var sName string
 		for _, sp := range m.Species.GetAt(s.ID) {
@@ -939,10 +958,8 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f.SetProperty("resources", float64(len(resources)))
 
 		geoJSON.AddFeature(f)
-		numSettlementsInTile++
 	}
 
-	var numTribesInTile int
 	// Add tribes to the GeoJSON.
 	for _, t := range m.Tribes.Objects {
 		tLat := m.LatLon[t.RegionID][0]
@@ -971,12 +988,7 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 		f.SetProperty("coordinates", fmt.Sprintf("lat %.2f, lon %.2f", tLat, tLon))
 
 		geoJSON.AddFeature(f)
-		numTribesInTile++
 	}
-
-	log.Printf("%d features (%d cities, %d settlements, %d tribes) found among %d total cities, %d total settlements, and %d total tribes", 
-		len(geoJSON.Features), numCitiesInTile, numSettlementsInTile, numTribesInTile, 
-		len(m.Cities.Objects), len(m.Settlements.Objects), len(m.Tribes.Objects))
 
 	// Now encode the GeoJSON.
 	geoJSONBytes, err := geoJSON.MarshalJSON()
@@ -986,8 +998,20 @@ func (m *Map) GetGeoJSONCities(la1, lo1, la2, lo2 float64, zoom int) ([]byte, er
 	return geoJSONBytes, nil
 }
 
-// GetGeoJSONBorders returns all borders as GeoJSON within the given bounds and zoom level.
+var emptyGeoJSONFeatureCollection = []byte(`{"type":"FeatureCollection","features":[]}`)
+
+// GetGeoJSONBorders returns all borders as GeoJSON (cached per displayMode for fast panning).
 func (m *Map) GetGeoJSONBorders(la1, lo1, la2, lo2 float64, zoom, displayMode int) ([]byte, error) {
+	if displayMode == 5 {
+		return emptyGeoJSONFeatureCollection, nil
+	}
+	m.borderCacheMu.RLock()
+	if cached, ok := m.borderCache[displayMode]; ok {
+		m.borderCacheMu.RUnlock()
+		return cached, nil
+	}
+	m.borderCacheMu.RUnlock()
+
 	geoJSON := geojson.NewFeatureCollection()
 	var borders [][]int
 	switch displayMode {
@@ -999,45 +1023,38 @@ func (m *Map) GetGeoJSONBorders(la1, lo1, la2, lo2 float64, zoom, displayMode in
 		borders = m.GetCustomBorders(m.RegionToPlate)
 	case 4:
 		borders = m.GetCustomBorders(m.BiomeRegions)
-	case 5:
-		// Nothing.
 	default:
 		borders = m.GetCustomBorders(m.Empires.Regions)
 	}
 
 	// Get all borders and add them to the GeoJSON.
-	// Right now we ignore the bounds and zoom level.
 	for i, border := range borders {
-		// Now get the coordinates for each point of the border.
 		var borderLatLons [][]float64
 		for _, p := range border {
-			// Get the lat lon coordinates of the point.
 			la := m.TriLatLon[p][0]
 			lo := m.TriLatLon[p][1]
-
-			// Check if we have crossed the 180 degree longitude line.
-			// If so, we stop here, add the border to the GeoJSON and start a new one.
 			if len(borderLatLons) > 0 && math.Abs(borderLatLons[len(borderLatLons)-1][0]-lo) > 180 {
-				// Add the border to the GeoJSON as a feature.
 				f := geojson.NewLineStringFeature(borderLatLons)
 				f.ID = i
 				geoJSON.AddFeature(f)
-
-				// Start a new border.
 				borderLatLons = nil
 			}
 			borderLatLons = append(borderLatLons, []float64{lo, la})
 		}
-		// Add the border to the GeoJSON as a feature.
 		f := geojson.NewLineStringFeature(borderLatLons)
 		f.ID = i
 		geoJSON.AddFeature(f)
 	}
-	// Now encode the GeoJSON.
 	geoJSONBytes, err := geoJSON.MarshalJSON()
 	if err != nil {
 		return nil, err
 	}
+	m.borderCacheMu.Lock()
+	if m.borderCache == nil {
+		m.borderCache = make(map[int][]byte)
+	}
+	m.borderCache[displayMode] = geoJSONBytes
+	m.borderCacheMu.Unlock()
 	return geoJSONBytes, nil
 }
 

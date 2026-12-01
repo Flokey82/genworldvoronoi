@@ -44,7 +44,18 @@ Loop:
 	}
 
 	m.Elevation.SetValues(m.FillSinks(true))
-	m.Elevation.SetValues(m.Erode(erosionAmount))
+	if !m.UseEarth && m.EarthTopoPath == "" && len(m.PlateRegs) > 0 {
+		// Procedural worlds: run multi-pass stream-power fluvial erosion, alluvial/delta
+		// deposition & thermal hillslope slumping, followed by a Pleistocene Ice Age epoch
+		// (ice sheets, U-valleys, below-sea-level coastal fjords, terminal moraines & isostasy).
+		m.runFluvialLandshaping(14)
+		if m.EnableIceAge {
+			m.runIceAgeGlaciation()
+		}
+	} else {
+		// Real Earth DEMs already contain natural fluvial & glacial carving; keep erosion gentle.
+		m.Elevation.SetValues(m.Erode(erosionAmount))
+	}
 	m.Elevation.SetValues(m.FillSinks(true))
 	m.assignWaterbodies()
 	m.assignRainfallBasic()

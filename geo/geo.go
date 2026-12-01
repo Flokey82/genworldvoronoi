@@ -4,6 +4,7 @@ import (
 	"log"
 	"math"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Flokey82/genworldvoronoi/various"
@@ -29,7 +30,11 @@ type Geo struct {
 	Mountain_r           []int                // Mountain regions
 	Coastline_r          []int                // Coastline regions
 	AvgInsolation        []float64            // Average daily insolation values
+	RockHardness         []float64            // Per-region lithology hardness [0.25..1.0] (hard cratons/granite vs soft sedimentary basins)
+	GlacialIceThickness  []float64            // Peak Pleistocene Ice Age ice-sheet thickness (for diagnostics & geomorphology)
 	plateField           *sphericalPlateField // Analytical warped Voronoi plate field for resolution-invariant normals
+	regPropOnce          sync.Once
+	regPropFunc          func(int) RegProperty
 }
 
 func NewGeo(seed int64, cfg *GeoConfig) (*Geo, error) {
