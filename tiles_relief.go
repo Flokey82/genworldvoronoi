@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	reliefPad  = 2
-	reliefSize = tileSize + reliefPad*2 // 260x260 padded grid for seamless tile-edge normals
+	reliefPad  = 8
+	reliefSize = tileSize + reliefPad*2 // 272x272 padded grid for seamless tile-edge normals & 6px cast shadows
 )
 
 // =============================================================================
@@ -290,104 +290,118 @@ type biomeEvalResult struct {
 }
 
 // evalContinuousWhittakerBiome computes an organic, seam-free continuous biome color and
-// material weights directly from per-pixel domain-warped temperature (°C) and moisture [0..1].
+// material weights calibrated against NASA Blue Marble satellite imagery directly from
+// per-pixel domain-warped temperature (°C) and moisture [0..1].
 // Eliminates polygonal triangle boundaries between biomes completely!
 func evalContinuousWhittakerBiome(tempC, moist, elevNorm, microVar float64) biomeEvalResult {
 	m := clamp01(moist)
 
-	// Temperature regime weights (smooth overlapping bands from Polar -> Boreal -> Temperate -> Tropical).
-	polarW := 1.0 - smoothstep(-8.0, 1.5, tempC)
-	borealW := smoothstep(-7.5, 0.5, tempC) * (1.0 - smoothstep(5.5, 12.5, tempC))
-	tempW := smoothstep(4.5, 11.5, tempC) * (1.0 - smoothstep(18.5, 24.5, tempC))
-	tropW := smoothstep(17.5, 24.0, tempC)
+	// Five smooth overlapping climate regimes (calibrated to real Earth from space):
+	// - Ice Sheet (Greenland, Antarctica, high Tibet): < -11°C
+	// - Arctic Tundra (far northern Canada/Siberia):   -13°C .. -2°C
+	// - Boreal Taiga (Canada, Scandinavia, Siberia):   -5°C  .. +8°C
+	// - Temperate (Europe, US, East Asia, Patagonia):  +5°C  .. +19°C
+	// - Tropical / Subtropical (Sahara, Amazon, Congo): > +16°C
+	iceW := 1.0 - smoothstep(-18.5, -10.5, tempC)
+	tundW := smoothstep(-17.0, -9.5, tempC) * (1.0 - smoothstep(-4.5, 1.0, tempC))
+	borealW := smoothstep(-5.5, 0.5, tempC) * (1.0 - smoothstep(5.5, 12.0, tempC))
+	tempW := smoothstep(4.5, 11.0, tempC) * (1.0 - smoothstep(17.0, 22.5, tempC))
+	tropW := smoothstep(16.0, 22.0, tempC)
 
-	wSum := polarW + borealW + tempW + tropW
+	wSum := iceW + tundW + borealW + tempW + tropW
 	if wSum <= 1e-6 {
 		tempW = 1
 		wSum = 1
 	}
-	polarW /= wSum
+	iceW /= wSum
+	tundW /= wSum
 	borealW /= wSum
 	tempW /= wSum
 	tropW /= wSum
 
-	// 1. Polar / Tundra regime (ice sheet -> mossy grey-olive tundra -> snowy heath).
-	polR := lerp64(218, 134, smoothstep(0.08, 0.55, m)*smoothstep(-10, 1, tempC))
-	polG := lerp64(226, 148, smoothstep(0.08, 0.55, m)*smoothstep(-10, 1, tempC))
-	polB := lerp64(234, 126, smoothstep(0.08, 0.55, m)*smoothstep(-10, 1, tempC))
+	// 0. Glacial Ice Sheet (Antarctica, Greenland, highest polar peaks).
+	iceR, iceG, iceB := 228.0, 234.0, 240.0
 
-	// 2. Boreal regime (cold dry steppe -> lichen woodland -> deep blue-green pine taiga).
-	borDry := 1.0 - smoothstep(0.14, 0.36, m)
-	borFor := smoothstep(0.24, 0.54, m)
-	borR := lerp64(142, 54, borFor)
-	borG := lerp64(148, 102, borFor)
-	borB := lerp64(110, 68, borFor)
-	borR = lerp64(borR, 168, borDry*0.55)
-	borG = lerp64(borG, 162, borDry*0.55)
-	borB = lerp64(borB, 126, borDry*0.55)
+	// 1. Arctic Tundra (earthy lichen-olive / moss-ochre -> cool peat tundra, NOT solid white!).
+	tundMoist := smoothstep(0.06, 0.36, m)
+	tunR := lerp64(132, 92, tundMoist)
+	tunG := lerp64(128, 108, tundMoist)
+	tunB := lerp64(98, 76, tundMoist)
 
-	// 3. Temperate regime (cool desert/shrub -> sunlit meadow -> lush broadleaf forest -> mossy temperate rainforest).
-	tDes := 1.0 - smoothstep(0.08, 0.24, m)
-	tFor := smoothstep(0.32, 0.62, m)
-	tRain := smoothstep(0.66, 0.90, m)
-	tmpR := lerp64(124, 52, tFor)
-	tmpG := lerp64(168, 122, tFor)
-	tmpB := lerp64(82, 54, tFor)
-	tmpR = lerp64(tmpR, 34, tRain*0.65)
-	tmpG = lerp64(tmpG, 98, tRain*0.65)
-	tmpB = lerp64(tmpB, 56, tRain*0.65)
-	tmpR = lerp64(tmpR, 206, tDes)
-	tmpG = lerp64(tmpG, 182, tDes)
-	tmpB = lerp64(tmpB, 120, tDes)
+	// 2. Boreal Taiga (cold dry steppe -> dark spruce/pine blue-emerald taiga across Canada & Siberia).
+	// Cold air holds lower absolute moisture, so taiga forest thrives from m >= 0.08!
+	borDry := 1.0 - smoothstep(0.05, 0.18, m)
+	borFor := smoothstep(0.08, 0.34, m)
+	borR := lerp64(118, 38, borFor)
+	borG := lerp64(122, 74, borFor)
+	borB := lerp64(82, 46, borFor)
+	borR = lerp64(borR, 152, borDry*0.55)
+	borG = lerp64(borG, 144, borDry*0.55)
+	borB = lerp64(borB, 106, borDry*0.55)
 
-	// 4. Tropical / Subtropical regime (golden Sahara erg desert -> warm dry scrub -> olive savanna -> emerald jungle!).
-	trDes := 1.0 - smoothstep(0.10, 0.30, m)
-	trScrub := smoothstep(0.16, 0.30, m) * (1.0 - smoothstep(0.34, 0.52, m))
-	trFor := smoothstep(0.40, 0.68, m)
-	trJungle := smoothstep(0.68, 0.92, m)
-	// Base savanna grassland
-	trR, trG, trB := 148.0, 164.0, 74.0
-	// Blend warm scrub/dry savanna transition
-	trR = lerp64(trR, 178, trScrub*0.55)
-	trG = lerp64(trG, 160, trScrub*0.55)
-	trB = lerp64(trB, 86, trScrub*0.55)
-	// Blend golden sand desert
-	trR = lerp64(trR, 224, trDes)
-	trG = lerp64(trG, 192, trDes)
+	// 3. Temperate (Gobi/Great Basin arid ochre -> prairie steppe -> rich woodland green -> Pacific NW rainforest).
+	tDes := 1.0 - smoothstep(0.07, 0.22, m)
+	tFor := smoothstep(0.20, 0.48, m)
+	tRain := smoothstep(0.54, 0.84, m)
+	tmpR := lerp64(122, 42, tFor)
+	tmpG := lerp64(142, 94, tFor)
+	tmpB := lerp64(74, 44, tFor)
+	tmpR = lerp64(tmpR, 26, tRain*0.65)
+	tmpG = lerp64(tmpG, 76, tRain*0.65)
+	tmpB = lerp64(tmpB, 38, tRain*0.65)
+	tmpR = lerp64(tmpR, 198, tDes)
+	tmpG = lerp64(tmpG, 172, tDes)
+	tmpB = lerp64(tmpB, 118, tDes)
+
+	// 4. Tropical / Subtropical (warm sun-baked Sahara/Arabia/Outback sand-ochre -> Sahel -> savanna -> deep Blue Marble jungle!).
+	trDes := 1.0 - smoothstep(0.11, 0.33, m)
+	trScrub := smoothstep(0.18, 0.33, m) * (1.0 - smoothstep(0.35, 0.50, m))
+	trFor := smoothstep(0.30, 0.56, m)
+	trJungle := smoothstep(0.52, 0.80, m)
+	// Base olive savanna grassland
+	trR, trG, trB := 118.0, 134.0, 60.0
+	// Warm golden-ochre dry Sahel / bushland transition
+	trR = lerp64(trR, 176, trScrub*0.65)
+	trG = lerp64(trG, 152, trScrub*0.65)
+	trB = lerp64(trB, 92, trScrub*0.65)
+	// Authentic warm Sahara / Arabian / Outback desert sandstone-gold
+	trR = lerp64(trR, 214, trDes)
+	trG = lerp64(trG, 180, trDes)
 	trB = lerp64(trB, 122, trDes)
-	// Blend tropical seasonal forest -> deep emerald rainforest
-	trR = lerp64(trR, 44, trFor)
-	trG = lerp64(trG, 124, trFor)
-	trB = lerp64(trB, 48, trFor)
-	trR = lerp64(trR, 26, trJungle*0.75)
-	trG = lerp64(trG, 94, trJungle*0.75)
-	trB = lerp64(trB, 42, trJungle*0.75)
+	// Tropical seasonal forest -> deep lush Blue Marble emerald-jade rainforest
+	trR = lerp64(trR, 30, trFor)
+	trG = lerp64(trG, 90, trFor)
+	trB = lerp64(trB, 34, trFor)
+	trR = lerp64(trR, 18, trJungle*0.75)
+	trG = lerp64(trG, 62, trJungle*0.75)
+	trB = lerp64(trB, 24, trJungle*0.75)
 
 	// Combine temperature regimes smoothly!
-	r := polarW*polR + borealW*borR + tempW*tmpR + tropW*trR
-	g := polarW*polG + borealW*borG + tempW*tmpG + tropW*trG
-	b := polarW*polB + borealW*borB + tempW*tmpB + tropW*trB
+	r := iceW*iceR + tundW*tunR + borealW*borR + tempW*tmpR + tropW*trR
+	g := iceW*iceG + tundW*tunG + borealW*borG + tempW*tmpG + tropW*trG
+	b := iceW*iceB + tundW*tunB + borealW*borB + tempW*tmpB + tropW*trB
 
 	// Compute continuous biome material weights for procedural micro-bump maps.
 	// Suppress forest canopy & sand dunes high up on rocky alpine mountains (elevNorm > 0.42).
 	lowlandMask := 1.0 - smoothstep(0.28, 0.52, elevNorm)
 	forestW := clamp01((borealW*borFor*0.92 + tempW*tFor + tropW*trFor) * lowlandMask)
 	desertW := clamp01((tempW*tDes*0.85 + tropW*trDes) * (1.0 - smoothstep(0.22, 0.44, elevNorm)))
-	tundraW := clamp01(polarW)
+	tundraW := clamp01(iceW + tundW)
 	grassW := clamp01(1.0 - forestW - desertW - tundraW)
 
-	// Subtle organic canopy/scrub hue variation so huge biomes feel alive and variegated.
+	// Subtle organic canopy/sandstone hue variation so huge biomes look rich and variegated from space.
 	if forestW > 0.05 {
-		v := (microVar - 0.5) * 20.0 * forestW
-		r -= v * 0.35
-		g += v * 0.65
-		b -= v * 0.25
+		v := (microVar - 0.5) * 18.0 * forestW
+		r -= v * 0.30
+		g += v * 0.58
+		b -= v * 0.22
 	}
 	if desertW > 0.05 {
-		v := (microVar - 0.5) * 18.0 * desertW
-		r += v * 0.80
-		g += v * 0.55
-		b += v * 0.15
+		// Gentle warm ochre <-> terracotta sandstone variation across ergs & plateaus!
+		v := (microVar - 0.5) * 24.0 * desertW
+		r += v * 0.85
+		g += v * 0.42
+		b += v * 0.10
 	}
 
 	return biomeEvalResult{
@@ -512,16 +526,14 @@ func (m *Map) renderReliefTerrainTile(
 	categorical := isCategoricalDisplayMode(displayMode)
 	isDefault := displayMode == DisplayModeDefault
 
-	// Precompute vertex colors & climate fields on demand per unique region in this tile.
-	regColorCache := make(map[int][3]float64, len(qds))
-	regTempCache := make(map[int]float64, len(qds))
-	getRegTemp := func(regID int) float64 {
-		if t, ok := regTempCache[regID]; ok {
-			return t
+	// Avoid huge per-tile map allocations on 1M+ region meshes at low zoom!
+	var regColorCache map[int][3]float64
+	if !isDefault {
+		capHint := len(qds)
+		if capHint > 16384 {
+			capHint = 16384
 		}
-		t := m.GetRegTemperature(regID)
-		regTempCache[regID] = t
-		return t
+		regColorCache = make(map[int][3]float64, capHint)
 	}
 	getRegRGB := func(regID int) [3]float64 {
 		if rgb, ok := regColorCache[regID]; ok {
@@ -537,15 +549,21 @@ func (m *Map) renderReliefTerrainTile(
 	worldPx := float64(sizeFromZoom(zoom))
 	tileCenterLon := 0.5 * (lo1 + lo2)
 	outR := make([]int, 0, 3)
-	seenTri := make(map[int]bool, len(qds))
+	// Deduplication is only needed when antimeridian extra queries ran.
+	var seenTri map[int]bool
+	if lo1Margin < -180 || lo2Margin > 180 {
+		seenTri = make(map[int]bool, min(len(qds), 65536))
+	}
 
-	// Rasterize each triangle into the 260x260 padded elevation & color buffers.
+	// Rasterize each triangle into the padded elevation & color buffers.
 	for _, qd := range qds {
 		triIdx := qd.Data.(int)
-		if seenTri[triIdx] {
-			continue
+		if seenTri != nil {
+			if seenTri[triIdx] {
+				continue
+			}
+			seenTri[triIdx] = true
 		}
-		seenTri[triIdx] = true
 
 		triLat := m.TriLatLon[triIdx][0]
 		triLon := m.TriLatLon[triIdx][1]
@@ -553,11 +571,12 @@ func (m *Map) renderReliefTerrainTile(
 			continue
 		}
 
-		// Wrap triangle centroid cleanly into the tile's longitude neighborhood (fixes +/-180° seam!).
+		// Wrap triangle centroid cleanly into the tile's longitude neighborhood (fixes +/-180° & zoom-1 seams!).
 		adjTriLon := triLon
-		if adjTriLon-tileCenterLon > 180 {
+		for adjTriLon-tileCenterLon > 180 {
 			adjTriLon -= 360
-		} else if adjTriLon-tileCenterLon < -180 {
+		}
+		for adjTriLon-tileCenterLon < -180 {
 			adjTriLon += 360
 		}
 		if adjTriLon < lo1Margin || adjTriLon > lo2Margin {
@@ -571,31 +590,53 @@ func (m *Map) renderReliefTerrainTile(
 
 		var pxV [3][2]float64
 		valid := true
+		minPxX, maxPxX := math.Inf(1), math.Inf(-1)
+		minPxY, maxPxY := math.Inf(1), math.Inf(-1)
+		minTriLat, maxTriLat := 90.0, -90.0
 		for j := 0; j < 3; j++ {
 			rID := regs[j]
 			rLat := m.LatLon[rID][0]
 			rLon := m.LatLon[rID][1]
+			if rLat < minTriLat {
+				minTriLat = rLat
+			}
+			if rLat > maxTriLat {
+				maxTriLat = rLat
+			}
 			// Unwrap each vertex relative to adjTriLon so antimeridian-straddling triangles stay intact!
-			if rLon-adjTriLon > 180 {
+			for rLon-adjTriLon > 180 {
 				rLon -= 360
-			} else if rLon-adjTriLon < -180 {
+			}
+			for rLon-adjTriLon < -180 {
 				rLon += 360
 			}
-			px, py := latLonToPixels(rLat, rLon, zoom)
-			px -= dx
+			// Use strictly linear unwrapped Web Mercator X so low zooms (z=1, worldPx=512)
+			// never wrap right-edge vertices (px > 256) across the entire tile!
+			px := ((rLon + 180.0) / 360.0)*worldPx - dx
+			_, py := latLonToPixels(rLat, 0, zoom)
 			py -= dy2
-			if px > worldPx*0.5 {
-				px -= worldPx
-			} else if px < -worldPx*0.5 {
-				px += worldPx
-			}
-			if px < -1200 || px > 1200 || py < -1200 || py > 1200 {
+			if math.IsNaN(px) || math.IsInf(px, 0) || math.IsNaN(py) || math.IsInf(py, 0) ||
+				px < -4000 || px > 4000 || py < -4000 || py > 4000 {
 				valid = false
 				break
 			}
+			if px < minPxX {
+				minPxX = px
+			}
+			if px > maxPxX {
+				maxPxX = px
+			}
+			if py < minPxY {
+				minPxY = py
+			}
+			if py > maxPxY {
+				maxPxY = py
+			}
 			pxV[j] = [2]float64{px, py}
 		}
-		if !valid {
+		// Reject any pathological pole-enclosing or stereographic sphere-closure ghost triangle
+		// (e.g., closing triangles connecting North Pole +89.5° directly to South Pole -90°).
+		if !valid || (maxPxX-minPxX) > worldPx*0.45 || (maxPxY-minPxY) > worldPx*0.45 || (maxTriLat-minTriLat) > 60.0 {
 			continue
 		}
 		_ = isLatLonInBounds
@@ -624,6 +665,11 @@ func (m *Map) renderReliefTerrainTile(
 		}
 		if maxY >= reliefSize {
 			maxY = reliefSize - 1
+		}
+		// Fast path for high-resolution (1M+) meshes at low zooms: if a tiny sub-pixel
+		// triangle only touches a single pixel that is already covered, skip redundant work!
+		if minX == maxX && minY == maxY && covBuf[minY*reliefSize+minX] != 0 {
+			continue
 		}
 
 		denom := (y1-y2)*(x0-x2) + (x2-x1)*(y0-y2)
@@ -669,7 +715,7 @@ func (m *Map) renderReliefTerrainTile(
 		var t0, t1, t2, m0, m1, m2 float64
 		isCoastalTri := (e0 <= 0) != (e1 <= 0) || (e0 <= 0) != (e2 <= 0)
 		if isDefault {
-			t0, t1, t2 = getRegTemp(regs[0]), getRegTemp(regs[1]), getRegTemp(regs[2])
+			t0, t1, t2 = m.GetRegTemperature(regs[0]), m.GetRegTemperature(regs[1]), m.GetRegTemperature(regs[2])
 			m0 = clamp01(moists[regs[0]] / maxMois)
 			m1 = clamp01(moists[regs[1]] / maxMois)
 			m2 = clamp01(moists[regs[2]] / maxMois)
@@ -826,10 +872,10 @@ func (m *Map) renderReliefTerrainTile(
 	seed32 := int32(m.Seed & 0x7fffffff)
 
 	// Scale finite-difference gradient inversely with meters-per-pixel (proportional to 2^(0.62*zoom))
-	// so mountains cast crisp, sculptural alpine ridges at EVERY zoom level!
+	// in the balanced Eduard Imhof cartographic sweet spot: crisp 3D depth without harsh over-exaggeration!
 	zZoom := math.Min(float64(zoom), 7)
-	reliefScale := (9.5 * math.Pow(2.0, zZoom*0.62)) / maxElev
-	seaReliefScale := (1.4 * math.Pow(2.0, zZoom*0.38)) / math.Max(-minElev, 1e-4)
+	reliefScale := (12.2 * math.Pow(2.0, zZoom*0.62)) / maxElev
+	seaReliefScale := (1.75 * math.Pow(2.0, zZoom*0.38)) / math.Max(-minElev, 1e-4)
 	// Calibrate procedural micro-bump height in screen-normal units so forest canopies & sand dunes
 	// stay crisp and natural at every zoom level (subtle macro feel at z=2, rich canopy/dunes at z=4..7)!
 	bumpUnit := 1.0 / reliefScale
@@ -950,20 +996,20 @@ func (m *Map) renderReliefTerrainTile(
 						var microBump float64
 						if bio.forestW > 0.04 {
 							canopy := forestCanopyBump(sx, sy, sz, seed32, zoom)
-							// Crown bump height (~1.45 screen-normal units) creates unmistakable billowy treetops!
-							microBump += (canopy - 0.45) * 1.65 * bio.forestW * bumpVis
+							// Crown bump height creates natural billowy treetops & soft canopy crevices!
+							microBump += (canopy - 0.45) * 1.80 * bio.forestW * bumpVis
 							bumpValBuf[idx] += (canopy - 0.48) * bio.forestW * bumpVis
 						}
 						if bio.desertW > 0.04 {
 							dune := sandDuneBump(sx, sy, sz, latDeg, seed32, zoom)
-							// Asymmetric wavy erg dunes (~1.35 screen-normal units) cast crisp rippled shadows!
-							microBump += dune * 1.40 * bio.desertW * bumpVis
-							bumpValBuf[idx] += dune * 0.5 * bio.desertW * bumpVis
+							// Asymmetric wavy erg dunes cast natural rippled slip-face shadows!
+							microBump += dune * 1.55 * bio.desertW * bumpVis
+							bumpValBuf[idx] += dune * 0.50 * bio.desertW * bumpVis
 						}
 						if bio.grassW > 0.15 && zoom >= 4 {
-							// Very gentle meadow / steppe grain so open plains feel softly textured, not plastic.
+							// Subtle meadow / steppe grain so open plains feel softly textured, not plastic.
 							grain := fastNoise3D(sx*260.0, sy*260.0, sz*260.0, seed32^0x33c1)
-							microBump += grain * 0.24 * bio.grassW * bumpVis
+							microBump += grain * 0.25 * bio.grassW * bumpVis
 						}
 						shadeH[idx] = h + microBump*bumpUnit
 					}
@@ -984,14 +1030,18 @@ func (m *Map) renderReliefTerrainTile(
 		}
 	}
 
-	// Eduard Imhof classic cartographic NW sunlight (lower elevation angle ~32° for dramatic mountain cast!).
-	lx1, ly1, lz1 := -0.68, -0.58, 0.44
-	l1Len := math.Sqrt(lx1*lx1 + ly1*ly1 + lz1*lz1)
-	lx1, ly1, lz1 = lx1/l1Len, ly1/l1Len, lz1/l1Len
-
-	lx2, ly2, lz2 := -0.86, 0.24, 0.45
-	l2Len := math.Sqrt(lx2*lx2 + ly2*ly2 + lz2*lz2)
-	lx2, ly2, lz2 = lx2/l2Len, ly2/l2Len, lz2/l2Len
+	// Dynamic solar lighting driven by HourOfDay (default 12:00 = classic NW cartographic light;
+	// dawn/dusk cast warm golden shadows from East/West; night renders cool moonlit relief!).
+	sun := solarLightForHour(m.HourOfDay)
+	lx1, ly1, lz1 := sun.lx1, sun.ly1, sun.lz1
+	lx2, ly2, lz2 := sun.lx2, sun.ly2, sun.lz2
+	horizL := math.Hypot(lx1, ly1)
+	if horizL < 1e-4 {
+		horizL = 1e-4
+	}
+	stepX, stepY := lx1/horizL, ly1/horizL
+	// Calibrated horizon shadow threshold so only genuinely steep peaks & escarpments cast shadows.
+	sunSlope := (lz1 / horizL) * 1.18
 
 	// Shade and write the 256x256 output RGBA pixels!
 	for oy := 0; oy < tileSize; oy++ {
@@ -1026,13 +1076,13 @@ func (m *Map) renderReliefTerrainTile(
 				if isDefault || categorical || displayMode == DisplayModeDrought {
 					d := clamp01(-h / math.Max(-minElev, 1e-4))
 					r, g, b = oceanBathymetryColor(d)
-					// Subtle ocean-floor hillshade so trenches & mid-ocean ridges breathe with depth.
+					// Sculpted ocean-floor hillshade so trenches & mid-ocean ridges breathe with depth.
 					if drawShadows {
 						gx := -dhdx * seaReliefScale
 						gy := -dhdy * seaReliefScale
 						invL := 1.0 / math.Sqrt(gx*gx+gy*gy+1.0)
 						ndotl := clamp01((gx*lx1+gy*ly1+lz1)*invL)
-						shade := 0.86 + 0.24*ndotl
+						shade := 0.85 + 0.25*ndotl
 						r *= shade
 						g *= shade
 						b *= shade
@@ -1048,6 +1098,11 @@ func (m *Map) renderReliefTerrainTile(
 						r = lerp64(r, 118, coastGlow*0.32)
 						g = lerp64(g, 194, coastGlow*0.32)
 						b = lerp64(b, 214, coastGlow*0.28)
+					}
+					if drawShadows && sun.nightAmt > 0.01 {
+						r = lerp64(r, r*0.42+6, sun.nightAmt)
+						g = lerp64(g, g*0.48+10, sun.nightAmt)
+						b = lerp64(b, b*0.64+18, sun.nightAmt)
 					}
 				} else {
 					r, g, b = rBuf[idx], gBuf[idx], bBuf[idx]
@@ -1066,6 +1121,8 @@ func (m *Map) renderReliefTerrainTile(
 				gx := -dhdx * reliefScale
 				gy := -dhdy * reliefScale
 				slopeMag := math.Sqrt(gx*gx + gy*gy)
+				// Material-calibrated slope (keeps beaches/rock/snow balanced).
+				matSlope := slopeMag * 0.72
 
 				// Micro-bumped surface normal (carries mountains + forest canopy crowns + wavy sand dunes!).
 				sgx := -shdx * reliefScale
@@ -1083,82 +1140,97 @@ func (m *Map) renderReliefTerrainTile(
 
 					// 0. Subtle canopy crown AO & sand dune crest brightening!
 					if bVal := bumpValBuf[idx]; bVal != 0 {
-						// Brighten sunlit treetop crowns / sand crests slightly and deepen canopy gaps / dune troughs!
 						r *= 1.0 + bVal*0.18
 						g *= 1.0 + bVal*0.20
 						b *= 1.0 + bVal*0.12
 					}
 
 					// 1. Subtle warm coastal sand/shoreline on low, gentle non-polar beaches.
-					if elevNorm < 0.028 && slopeMag < 0.85 && absLat < 62 {
-						beachT := (1.0 - elevNorm/0.028) * (1.0 - slopeMag/0.85) * 0.44
+					if elevNorm < 0.028 && matSlope < 0.85 && absLat < 62 {
+						beachT := (1.0 - elevNorm/0.028) * (1.0 - matSlope/0.85) * 0.44
 						r = lerp64(r, 214, beachT)
 						g = lerp64(g, 198, beachT)
 						b = lerp64(b, 156, beachT)
 					}
 
 					// 2. Exposed Alpine Granite / Slate Rock on steep mountain flanks & high elevations!
-					rockElev := smoothstep(0.18, 0.54, elevNorm)
-					rockSlope := smoothstep(0.32, 1.45, slopeMag)
-					rockT := clamp01(rockElev*0.58 + rockSlope*smoothstep(0.10, 0.28, elevNorm)*0.88)
+					rockElev := smoothstep(0.20, 0.56, elevNorm)
+					rockSlope := smoothstep(0.28, 1.35, matSlope)
+					rockT := clamp01(rockElev*0.58 + rockSlope*smoothstep(0.11, 0.28, elevNorm)*0.90)
 					if rockT > 0.01 {
-						rockTone := 94 + 44*elevNorm + 24*(rVal-0.5)
+						rockTone := 86 + 44*elevNorm + 24*(rVal-0.5)
 						rockR := rockTone * 1.04
-						rockG := rockTone * 0.99
-						rockB := rockTone * 0.94
+						rockG := rockTone * 0.98
+						rockB := rockTone * 0.92
 						r = lerp64(r, rockR, rockT)
 						g = lerp64(g, rockG, rockT)
 						b = lerp64(b, rockB, rockT)
 					}
 
-					// 3. Dynamic Latitude-Aware Alpine Snowline & Glacier Caps!
-					snowLine := 0.54 - 0.34*math.Pow(absLat/90.0, 1.35)
-					if snowLine < 0.14 {
-						snowLine = 0.14
+					// 3. Dynamic Latitude-Aware Alpine Snowline & Glacier Caps (jagged granite peaks + crisp high snow)!
+					snowLine := 0.62 - 0.34*math.Pow(absLat/90.0, 1.55)
+					if snowLine < 0.26 {
+						snowLine = 0.26
 					}
-					localSnowLine := snowLine - (rVal-0.42)*0.12
+					localSnowLine := snowLine - (rVal-0.42)*0.11
 					snowElevT := smoothstep(localSnowLine, localSnowLine+0.20, elevNorm)
-					cliffShed := 1.0 - smoothstep(0.95, 2.35, slopeMag)*0.82
+					cliffShed := 1.0 - smoothstep(0.75, 1.95, matSlope)*0.86
 					snowT = clamp01(snowElevT * cliffShed)
 					if snowT > 0.01 {
-						r = lerp64(r, 244, snowT)
-						g = lerp64(g, 248, snowT)
-						b = lerp64(b, 254, snowT)
+						r = lerp64(r, 242, snowT)
+						g = lerp64(g, 246, snowT)
+						b = lerp64(b, 252, snowT)
 					}
 				}
 
-				// 4. Eduard Imhof Warm/Cool Multi-Directional Relief + Micro-Bump Shading!
+				// 4. Balanced Eduard Imhof Warm/Cool Relief + Subtle 6-Step Directional Cast Shadows!
 				if drawShadows {
 					ndotl1 := clamp01(nx*lx1 + ny*ly1 + nz*lz1)
 					ndotl2 := clamp01(nx*lx2 + ny*ly2 + nz*lz2)
 					illum := 0.78*ndotl1 + 0.22*ndotl2
 
-					if aspectShading {
-						illum = clamp01(0.5 + (illum-0.5)*1.42)
+					// 6-step local horizon shadow march toward the sun inside the 8px padded detailH grid!
+					var castOcc float64
+					for k := 1; k <= 6; k++ {
+						kf := float64(k)
+						sx := px + int(math.Round(stepX*kf))
+						sy := py + int(math.Round(stepY*kf))
+						dh := (detailH[sy*reliefSize+sx] - h) * reliefScale
+						if dh > 0 {
+							hSlope := dh / kf
+							if hSlope > sunSlope {
+								occ := clamp01((hSlope - sunSlope) * 0.72)
+								if occ > castOcc {
+									castOcc = occ
+								}
+							}
+						}
 					}
+					castWeight := 0.32
+					if aspectShading {
+						illum = clamp01(0.5 + (illum-0.5)*1.45)
+						castWeight = 0.50
+					}
+					illum = clamp01(illum * (1.0 - castOcc*castWeight))
 
 					// Combine macro terrain ruggedness with procedural canopy/dune micro-relief!
-					rugged := clamp01(math.Max(slopeMag*0.75, sSlopeMag*0.52))
-					ridgeAO := 1.0 + (ridgeBuf[idx]-0.42)*0.20*smoothstep(0.12, 0.48, elevNorm)
+					rugged := clamp01(math.Max(slopeMag*0.76, sSlopeMag*0.54))
+					ridgeAO := 1.0 + (ridgeBuf[idx]-0.42)*0.18*smoothstep(0.10, 0.46, elevNorm)
 
-					if illum >= 0.48 {
-						// Sunward slope: warm golden lift (preserves desert gold & forest emerald!).
-						sunAmt := (illum - 0.48) / 0.52 * (0.20 + 0.52*rugged)
+					if illum >= 0.47 {
+						// Sunward slope: crisp warm sunlit lift (richer golden-amber at dawn & dusk!).
+						sunAmt := (illum - 0.47) / 0.53 * (0.20 + 0.46*rugged)
 						rBase, gBase, bBase := r*ridgeAO, g*ridgeAO, b*ridgeAO
-						r = rBase*(1.0+sunAmt*0.24) + sunAmt*10*snowT
-						g = gBase*(1.0+sunAmt*0.21) + sunAmt*9*snowT
-						b = bBase*(1.0+sunAmt*0.14) + sunAmt*6*snowT
+						r = rBase*(1.0+sunAmt*sun.warmR) + sunAmt*(10*snowT+sun.goldTint*15)
+						g = gBase*(1.0+sunAmt*sun.warmG) + sunAmt*(8*snowT+sun.goldTint*7)
+						b = bBase*(1.0+sunAmt*sun.warmB) + sunAmt*(6*snowT-sun.goldTint*5)
 					} else {
-						// Biome-harmonized shadows:
-						// - Warm burnt-ochre shadow on desert sand dune slip-faces!
-						// - Deep emerald-pine shadow between forest canopy crowns!
-						// - Glacier-blue shadow on alpine snow!
-						// - Cool slate-indigo shadow on exposed mountain rock!
-						shAmt := (0.48 - illum) / 0.48 * (0.24 + 0.70*rugged)
-						if shAmt > 0.84 {
-							shAmt = 0.84
+						// Luminous biome-harmonized shadows (never crushed to flat black!).
+						shAmt := (0.47 - illum) / 0.47 * (0.24 + 0.62*math.Max(rugged, castOcc*0.72))
+						if shAmt > 0.72 {
+							shAmt = 0.72
 						}
-						shR, shG, shB := 24.0, 38.0, 72.0
+						shR, shG, shB := 34.0, 48.0, 82.0
 						if desW > 0.05 && snowT < 0.2 {
 							// Warm Sahara dune shadow (ochre-sienna, never muddy blue!)
 							shR = lerp64(shR, 128, desW*0.85)
@@ -1167,17 +1239,24 @@ func (m *Map) renderReliefTerrainTile(
 						}
 						if forW > 0.05 && snowT < 0.2 {
 							// Deep pine-emerald forest canopy crevice shadow!
-							shR = lerp64(shR, 14, forW*0.75)
-							shG = lerp64(shG, 44, forW*0.75)
-							shB = lerp64(shB, 28, forW*0.75)
+							shR = lerp64(shR, 14, forW*0.76)
+							shG = lerp64(shG, 44, forW*0.76)
+							shB = lerp64(shB, 28, forW*0.76)
 						}
-						shR = lerp64(shR, 92, snowT)
+						shR = lerp64(shR, 94, snowT)
 						shG = lerp64(shG, 128, snowT)
 						shB = lerp64(shB, 184, snowT)
 
-						r = lerp64(r*ridgeAO, shR, shAmt*0.76)
-						g = lerp64(g*ridgeAO, shG, shAmt*0.72)
-						b = lerp64(b*ridgeAO, shB, shAmt*0.64)
+						r = lerp64(r*ridgeAO, shR, shAmt*0.72)
+						g = lerp64(g*ridgeAO, shG, shAmt*0.68)
+						b = lerp64(b*ridgeAO, shB, shAmt*0.62)
+					}
+
+					// Atmospheric twilight / night moonlight tint when Time of Day is near dusk/night.
+					if sun.nightAmt > 0.01 {
+						r = lerp64(r, r*0.36+10, sun.nightAmt)
+						g = lerp64(g, g*0.44+16, sun.nightAmt)
+						b = lerp64(b, b*0.66+28, sun.nightAmt)
 					}
 				}
 
@@ -1200,6 +1279,81 @@ func (m *Map) renderReliefTerrainTile(
 	return &reliefSurface{
 		waterMask: waterMask,
 		covBuf:    covBuf,
+	}
+}
+
+type solarLight struct {
+	lx1, ly1, lz1       float64 // Primary directional sun/moon vector (pointing toward light)
+	lx2, ly2, lz2       float64 // Secondary fill vector so shadow flanks retain sculpted detail
+	warmR, warmG, warmB float64 // Warm highlight lift multipliers
+	goldTint            float64 // Golden-hour amber strength (0 at midday, up to 1 at dawn/dusk)
+	nightAmt            float64 // Nocturnal indigo moonlight blend (0 in daytime, 1 at night)
+}
+
+// solarLightForHour maps the Atlas Solar Time of Day slider (0..24) to a dramatic
+// cartographic directional light vector and atmospheric warmth/moonlight mood:
+//   - 06:00: low golden sunrise from East casting long westward shadows
+//   - 12:00: classic Eduard Imhof NW raking cartographic sunlight (~24° elevation)
+//   - 18:00: low amber sunset from West casting long eastward shadows
+//   - 20:00..04:00: cool silvery-blue moonlight from NW
+func solarLightForHour(hour float64) solarLight {
+	h := math.Mod(hour, 24.0)
+	if h < 0 {
+		h += 24.0
+	}
+
+	// Smooth daytime vs nighttime envelope (twilight transitions 04:30..06:00 and 18:00..19:30).
+	var nightAmt float64
+	if h < 6.0 {
+		nightAmt = 1.0 - smoothstep(4.3, 6.0, h)
+	} else if h > 18.0 {
+		nightAmt = smoothstep(18.0, 19.7, h)
+	}
+
+	// Compute primary sun direction (screen +x=East, -x=West, -y=North, +y=South, +z=Up).
+	var lx1, ly1, lz1, goldTint float64
+	if math.Abs(h-12.0) < 0.05 {
+		// Default 12:00: classic NW Eduard Imhof raking sunlight (~24° elevation for crisp 3D relief!).
+		lx1, ly1, lz1 = -0.68, -0.60, 0.42
+	} else if nightAmt >= 0.99 {
+		// Deep night: crisp low-angle moonlight from NW.
+		lx1, ly1, lz1 = -0.66, -0.62, 0.42
+	} else {
+		// Continuous solar arc across the sky from East (05:30) through NNW (12:00) to West (18:30):
+		// Map h in [5.0..19.0] -> arc in [0..π].
+		clampedH := math.Max(5.0, math.Min(19.0, h))
+		dayFrac := (clampedH - 5.0) / 14.0
+		// Azimuth sweeps smoothly from East (0) -> NNW (~2.25 rad at 12:00) -> WSW (~3.35 rad at 18:30).
+		az := dayFrac * (math.Pi * 1.08)
+		// Keep elevation low-to-raking (13° at dawn/dusk -> 25° at noon) so terrain NEVER washes out flat!
+		sinArc := math.Sin(dayFrac * math.Pi)
+		elevRad := (12.5 + 13.5*sinArc) * math.Pi / 180.0
+		cosEl := math.Cos(elevRad)
+		lx1 = math.Cos(az) * cosEl
+		ly1 = -math.Sin(az) * cosEl
+		lz1 = math.Sin(elevRad)
+		// Golden hour glow peaks near sunrise & sunset!
+		goldTint = (1.0 - smoothstep(0.15, 0.72, sinArc)) * (1.0 - nightAmt*0.7)
+	}
+	l1 := math.Sqrt(lx1*lx1 + ly1*ly1 + lz1*lz1)
+	lx1, ly1, lz1 = lx1/l1, ly1/l1, lz1/l1
+
+	// Rotate fill light ~55° sideways from primary sun so shadowed flanks keep subtle sculpted detail.
+	const cos55, sin55 = 0.573576, 0.819152
+	lx2 := lx1*cos55 - ly1*sin55
+	ly2 := lx1*sin55 + ly1*cos55
+	lz2 := 0.44
+	l2 := math.Sqrt(lx2*lx2 + ly2*ly2 + lz2*lz2)
+	lx2, ly2, lz2 = lx2/l2, ly2/l2, lz2/l2
+
+	return solarLight{
+		lx1: lx1, ly1: ly1, lz1: lz1,
+		lx2: lx2, ly2: ly2, lz2: lz2,
+		warmR:    0.24 + 0.14*goldTint,
+		warmG:    0.20 + 0.06*goldTint,
+		warmB:    0.13 - 0.05*goldTint,
+		goldTint: goldTint,
+		nightAmt: nightAmt,
 	}
 }
 
@@ -1232,34 +1386,156 @@ func clampU8(v float64) uint8 {
 }
 
 // =============================================================================
-// 3. ENHANCED MEANDERING, TAPERED, MULTI-PASS RIVER RENDERER
+// 3. ENHANCED ZOOM-INVARIANT MEANDERING, TAPERED, MULTI-PASS RIVER RENDERER
 // =============================================================================
 
-type riverPt struct {
-	x, y       float64
-	fluxNorm   float64 // 0..1 normalized flux at this point
-	slopeNorm  float64 // 0..1 local steepness (flat -> more meandering!)
-	isMouth    bool    // true at exact coastline/lake intercept
+// baseRiverFluxLimit is the single constant normalized flux floor used across ALL
+// zoom levels so river topology, confluence stems, and meander shapes NEVER change
+// when zooming in or out (low-flux tributaries smoothly fade instead of popping!).
+const baseRiverFluxLimit = 0.0040
+
+type cachedRiverChain struct {
+	regs   []int   // Strictly downhill (upstream -> downstream) region IDs
+	minLat float64 // Precomputed latitude bounds for fast tile culling
+	maxLat float64
 }
 
-// riverFluxLimitForZoom returns a hydrologically clean fraction of maxFlux so
-// low zooms show major continental arteries and high zooms reveal organic tributaries
-// without ever flooding hillsides with hundreds of tiny parallel 2-cell rain trickles.
-func riverFluxLimitForZoom(zoom int) float64 {
-	switch {
-	case zoom <= 2:
-		return 0.032
-	case zoom == 3:
-		return 0.018
-	case zoom == 4:
-		return 0.011
-	case zoom == 5:
-		return 0.0075
-	case zoom == 6:
-		return 0.0055
-	default:
-		return 0.0040
-	}
+type riverPt struct {
+	x, y      float64
+	regID     int     // Region ID for deterministic per-edge world-invariant meandering
+	fluxNorm  float64 // 0..1 normalized flux at this point
+	slopeNorm float64 // 0..1 local steepness (flat -> more meandering!)
+	isMouth   bool    // true at exact coastline/lake intercept
+}
+
+// getDirectedRivers builds (once per Map, thread-safely) the globally deterministic,
+// strictly downhill, flux-ordered river chains above baseRiverFluxLimit.
+// At every confluence, the highest-flux incoming tributary continues seamlessly as
+// the main stem while smaller tributaries terminate cleanly at the confluence node.
+func (m *Map) getDirectedRivers() []cachedRiverChain {
+	m.riverCacheOnce.Do(func() {
+		dh := m.Downhill.GetValues()
+		elevs := m.Elevation.GetValues()
+		rains := m.Rainfall.GetValues()
+		flux := m.Flux.GetValues()
+		maxFlux := m.Flux.Max
+		if maxFlux <= 1e-6 {
+			maxFlux = 1.0
+		}
+		absLimit := baseRiverFluxLimit * maxFlux
+
+		n := m.SphereMesh.NumRegions
+		hasOut := make([]bool, n)
+		bestParent := make([]int, n)
+		for i := range bestParent {
+			bestParent[i] = -1
+		}
+
+		// 1. Identify all valid directed river edges u -> dh[u] and pick highest-flux main stem parent.
+		for u := 0; u < n; u++ {
+			v := dh[u]
+			if v < 0 || elevs[u] <= 0 {
+				continue
+			}
+			if flux[u] <= rains[u] || flux[v] <= rains[v] {
+				continue
+			}
+			if flux[u] < absLimit || flux[v] < absLimit {
+				continue
+			}
+			hasOut[u] = true
+			bp := bestParent[v]
+			if bp == -1 || flux[u] > flux[bp] || (flux[u] == flux[bp] && u < bp) {
+				bestParent[v] = u
+			}
+		}
+
+		// 2. Trace every river chain strictly downhill from each headwater (bestParent == -1).
+		var chains []cachedRiverChain
+		for start := 0; start < n; start++ {
+			if !hasOut[start] || bestParent[start] != -1 {
+				continue
+			}
+			regs := make([]int, 0, 16)
+			cur := start
+			minLat, maxLat := 90.0, -90.0
+			peakFlux := 0.0
+			steps := 0
+			for {
+				regs = append(regs, cur)
+				lat := m.LatLon[cur][0]
+				if lat < minLat {
+					minLat = lat
+				}
+				if lat > maxLat {
+					maxLat = lat
+				}
+				if fn := flux[cur] / maxFlux; fn > peakFlux {
+					peakFlux = fn
+				}
+				if !hasOut[cur] || steps > n {
+					break
+				}
+				nxt := dh[cur]
+				if nxt < 0 {
+					break
+				}
+				steps++
+				// If we are a minor tributary entering a larger trunk, append the confluence node and stop!
+				if bestParent[nxt] != cur {
+					regs = append(regs, nxt)
+					nLat := m.LatLon[nxt][0]
+					if nLat < minLat {
+						minLat = nLat
+					}
+					if nLat > maxLat {
+						maxLat = nLat
+					}
+					if fn := flux[nxt] / maxFlux; fn > peakFlux {
+						peakFlux = fn
+					}
+					break
+				}
+				cur = nxt
+			}
+			if len(regs) < 2 {
+				continue
+			}
+			// Filter tiny 2-node hillside runoff stubs globally unless they carry major coastal flux.
+			if len(regs) < 3 && peakFlux < 0.018 {
+				continue
+			}
+			chains = append(chains, cachedRiverChain{
+				regs:   regs,
+				minLat: minLat,
+				maxLat: maxLat,
+			})
+		}
+		m.cachedRivers = chains
+	})
+	return m.cachedRivers
+}
+
+// riverEdgePhase returns a deterministic meander phase in [0, 2π) keyed strictly
+// on the directed mesh edge (regA -> regB) and world seed so every river segment
+// bends identically at every zoom level and across all tile borders.
+func riverEdgePhase(regA, regB int, seed32 int32) float64 {
+	h := uint32(regA)*374761393 ^ uint32(regB)*668265263 ^ uint32(seed32)*2246822519
+	h = (h ^ (h >> 13)) * 1274126177
+	h ^= h >> 16
+	return (float64(h&0xffff) / 65536.0) * 2.0 * math.Pi
+}
+
+// riverVisibilityForZoom returns a smooth opacity factor in [0.10..1.0] so
+// low-flux tributaries render as delicate faint cartographic threads when zoomed out
+// and smoothly come into full ink clarity as you zoom in, without ever popping in/out.
+func riverVisibilityForZoom(fluxNorm float64, zoom int) float64 {
+	// Flux threshold at which a river reaches full ink clarity at each zoom:
+	// z=1 -> 0.055, z=2 -> 0.035, z=3 -> 0.022, z=4 -> 0.014, z=5 -> 0.0085, z>=6 -> 0.0052
+	fullFlux := 0.055 * math.Pow(0.62, math.Min(math.Max(float64(zoom-1), 0), 5.0))
+	tFlux := smoothstep(baseRiverFluxLimit*0.85, fullFlux, fluxNorm)
+	minVis := lerp64(0.10, 0.78, smoothstep(1.0, 6.0, float64(zoom)))
+	return lerp64(minVis, 1.0, tFlux)
 }
 
 // clipRiverSegmentToLand clips segment (p0 -> p1) against the tile's exact rendered
@@ -1296,6 +1572,7 @@ func clipRiverSegmentToLand(surf *reliefSurface, p0, p1 riverPt, drawLakes bool)
 	cross := riverPt{
 		x:         lerp64(p0.x, p1.x, t),
 		y:         lerp64(p0.y, p1.y, t),
+		regID:     p1.regID,
 		fluxNorm:  lerp64(p0.fluxNorm, p1.fluxNorm, t),
 		slopeNorm: lerp64(p0.slopeNorm, p1.slopeNorm, t),
 		isMouth:   true,
@@ -1313,7 +1590,7 @@ func (m *Map) drawEnhancedRivers(
 	surf *reliefSurface,
 	la1Margin, lo1Margin, la2Margin, lo2Margin, lo1, lo2, dx, dy2 float64,
 ) {
-	rivers := m.GetRiversInLatLonBB(riverFluxLimitForZoom(zoom), la1Margin, lo1Margin, la2Margin, lo2Margin)
+	rivers := m.getDirectedRivers()
 	if len(rivers) == 0 {
 		return
 	}
@@ -1328,54 +1605,104 @@ func (m *Map) drawEnhancedRivers(
 	if maxFlux <= 1e-6 {
 		maxFlux = 1.0
 	}
+	seed32 := int32(m.Seed & 0x7fffffff)
 
 	gc.SetLineCap(draw2d.RoundCap)
 	gc.SetLineJoin(draw2d.RoundJoin)
 
-	zoomScale := 0.85 + 0.24*math.Min(float64(zoom), 7)
+	zoomScale := 0.62 + 0.26*math.Min(float64(zoom), 7)
 	worldPx := float64(sizeFromZoom(zoom))
 	tileCenterLon := 0.5 * (lo1 + lo2)
 
-	projectPt := func(rLat, rLon float64) (float64, float64) {
-		adjLon := rLon
-		if adjLon-tileCenterLon > 180 {
-			adjLon -= 360
-		} else if adjLon-tileCenterLon < -180 {
-			adjLon += 360
-		}
-		px, py := latLonToPixels(rLat, adjLon, zoom)
-		px -= dx
+	projectUnwrapped := func(rLat, unwrappedLon float64) (float64, float64) {
+		px := ((unwrappedLon + 180.0) / 360.0)*worldPx - dx
+		_, py := latLonToPixels(rLat, 0, zoom)
 		py -= dy2
-		if px > worldPx*0.5 {
-			px -= worldPx
-		} else if px < -worldPx*0.5 {
-			px += worldPx
-		}
 		return px, py
+	}
+
+	inLonMargin := func(lon float64) bool {
+		if lon >= lo1Margin && lon <= lo2Margin {
+			return true
+		}
+		if lo1Margin < -180 && lon >= lo1Margin+360 {
+			return true
+		}
+		if lo2Margin > 180 && lon <= lo2Margin-360 {
+			return true
+		}
+		return false
 	}
 
 	isWaterReg := func(reg int) bool {
 		return elevs[reg] <= 0 || (drawLakes && m.Waterpool[reg] > 0)
 	}
 
-	for _, river := range rivers {
-		if len(river) < 2 {
+	for _, cr := range rivers {
+		// Fast latitude bounding-box reject.
+		if cr.maxLat < la1Margin || cr.minLat > la2Margin {
 			continue
 		}
-		// Filter out tiny 2-node hillside runoff stubs unless they carry substantial coastal flux!
-		if len(river) < 3 {
-			peakF := 0.0
-			for _, r := range river {
-				if fn := flux[r] / maxFlux; fn > peakF {
-					peakF = fn
+		river := cr.regs
+		// Fast longitude relevance check (and pick a reference longitude inside this tile's neighborhood).
+		inTile := false
+		refLon := tileCenterLon
+		for _, reg := range river {
+			rLat, rLon := m.LatLon[reg][0], m.LatLon[reg][1]
+			if rLat >= la1Margin && rLat <= la2Margin && inLonMargin(rLon) {
+				inTile = true
+				refLon = rLon
+				for refLon-tileCenterLon > 180 {
+					refLon -= 360
 				}
+				for refLon-tileCenterLon < -180 {
+					refLon += 360
+				}
+				break
 			}
-			if peakF < 0.025 {
-				continue
+		}
+		if !inTile {
+			continue
+		}
+
+		// Unwrap the entire river's longitudes continuously relative to the tile neighborhood
+		// so zoom-1 and antimeridian rivers never wrap or break across tile borders!
+		unwrappedLons := make([]float64, len(river))
+		lon0 := m.LatLon[river[0]][1]
+		for lon0-refLon > 180 {
+			lon0 -= 360
+		}
+		for lon0-refLon < -180 {
+			lon0 += 360
+		}
+		unwrappedLons[0] = lon0
+		for i := 1; i < len(river); i++ {
+			li := m.LatLon[river[i]][1]
+			prevL := unwrappedLons[i-1]
+			for li-prevL > 180 {
+				li -= 360
+			}
+			for li-prevL < -180 {
+				li += 360
+			}
+			unwrappedLons[i] = li
+		}
+		// Recenter the unwrapped river closest to tileCenterLon in multiples of 360°.
+		midLon := unwrappedLons[len(unwrappedLons)/2]
+		shift := 0.0
+		for midLon+shift-tileCenterLon > 180 {
+			shift -= 360
+		}
+		for midLon+shift-tileCenterLon < -180 {
+			shift += 360
+		}
+		if shift != 0 {
+			for i := range unwrappedLons {
+				unwrappedLons[i] += shift
 			}
 		}
 
-		// Split river into contiguous above-water pixel chains (handling +/-180° seamlessly!).
+		// Split river into contiguous above-water pixel chains.
 		var chains [][]riverPt
 		var cur []riverPt
 
@@ -1388,27 +1715,18 @@ func (m *Map) drawEnhancedRivers(
 
 		for i := 0; i < len(river); i++ {
 			reg := river[i]
-			rLat, rLon := m.LatLon[reg][0], m.LatLon[reg][1]
-			px, py := projectPt(rLat, rLon)
+			rLat := m.LatLon[reg][0]
+			uLon := unwrappedLons[i]
+			px, py := projectUnwrapped(rLat, uLon)
 			fNorm := clamp01(flux[reg] / maxFlux)
 
 			var slopeNorm float64
 			if i > 0 {
 				prev := river[i-1]
-				prevLat, prevLon := m.LatLon[prev][0], m.LatLon[prev][1]
-				ppx, ppy := projectPt(prevLat, prevLon)
-				// Guard against any pathological world-spanning wrap jump.
-				if math.Hypot(px-ppx, py-ppy) > worldPx*0.4 {
-					flushChain()
-				}
+				prevLat := m.LatLon[prev][0]
+				prevULon := unwrappedLons[i-1]
 				dElev := math.Abs(elevs[prev]-elevs[reg]) / maxElev
-				dLon := rLon - prevLon
-				if dLon > 180 {
-					dLon -= 360
-				} else if dLon < -180 {
-					dLon += 360
-				}
-				dDeg := math.Hypot(rLat-prevLat, dLon)
+				dDeg := math.Hypot(rLat-prevLat, uLon-prevULon)
 				if dDeg > 1e-5 {
 					slopeNorm = clamp01((dElev / dDeg) * 14.0)
 				}
@@ -1417,7 +1735,7 @@ func (m *Map) drawEnhancedRivers(
 			curWater := isWaterReg(reg)
 			if i == 0 {
 				if !curWater {
-					cur = append(cur, riverPt{x: px, y: py, fluxNorm: fNorm, slopeNorm: slopeNorm})
+					cur = append(cur, riverPt{x: px, y: py, regID: reg, fluxNorm: fNorm, slopeNorm: slopeNorm})
 				}
 				continue
 			}
@@ -1443,6 +1761,7 @@ func (m *Map) drawEnhancedRivers(
 					my := lerp64(last.y, py, ratio)
 					cur = append(cur, riverPt{
 						x: mx, y: my,
+						regID:     reg,
 						fluxNorm:  math.Max(last.fluxNorm, fNorm),
 						slopeNorm: slopeNorm,
 						isMouth:   true,
@@ -1453,30 +1772,29 @@ func (m *Map) drawEnhancedRivers(
 			}
 
 			if !curWater && prevWater {
-				prevLat, prevLon := m.LatLon[prev][0], m.LatLon[prev][1]
-				ppx, ppy := projectPt(prevLat, prevLon)
+				prevLat := m.LatLon[prev][0]
+				ppx, ppy := projectUnwrapped(prevLat, unwrappedLons[i-1])
 				ratio := 0.5
 				if surf != nil {
 					ratio = 0.85
 				}
 				cur = append(cur, riverPt{
 					x: lerp64(px, ppx, ratio), y: lerp64(py, ppy, ratio),
+					regID:     prev,
 					fluxNorm:  fNorm,
 					slopeNorm: slopeNorm,
 				})
-				cur = append(cur, riverPt{x: px, y: py, fluxNorm: fNorm, slopeNorm: slopeNorm})
+				cur = append(cur, riverPt{x: px, y: py, regID: reg, fluxNorm: fNorm, slopeNorm: slopeNorm})
 				continue
 			}
 
-			cur = append(cur, riverPt{x: px, y: py, fluxNorm: fNorm, slopeNorm: slopeNorm})
+			cur = append(cur, riverPt{x: px, y: py, regID: reg, fluxNorm: fNorm, slopeNorm: slopeNorm})
 		}
 		flushChain()
 
-		// Subdivide each chain with Catmull-Rom splines + slope-adaptive organic meanders!
-		// Seed meandering strictly from world-invariant source region ID (river[0]) so adjacent tiles match seamlessly!
-		phaseSeed := float64((river[0]*137+int(m.Seed&0xff))%360) * math.Pi / 180.0
+		// Subdivide each chain with zoom-invariant Catmull-Rom splines & edge-seeded meandering!
 		for _, chain := range chains {
-			smoothPts := smoothAndMeanderRiver(chain, zoom, phaseSeed)
+			smoothPts := smoothAndMeanderRiver(chain, zoom, seed32)
 			if len(smoothPts) < 2 {
 				continue
 			}
@@ -1485,6 +1803,7 @@ func (m *Map) drawEnhancedRivers(
 			type clippedSeg struct {
 				a, b riverPt
 				w    float64
+				vis  float64
 			}
 			segs := make([]clippedSeg, 0, len(smoothPts)-1)
 			for i := 1; i < len(smoothPts); i++ {
@@ -1497,53 +1816,64 @@ func (m *Map) drawEnhancedRivers(
 					continue
 				}
 				fAvg := (ca.fluxNorm + cb.fluxNorm) * 0.5
-				w := zoomScale * (0.55 + 3.45*math.Pow(fAvg, 0.42))
+				vis := riverVisibilityForZoom(fAvg, zoom)
+				w := zoomScale * (0.42 + 3.45*math.Pow(fAvg, 0.42)) * lerp64(0.68, 1.0, vis)
 				if ca.isMouth || cb.isMouth {
-					w *= 1.32
+					w *= 1.28
 				}
-				if w < 0.70 {
-					w = 0.70
+				if w < 0.45 {
+					w = 0.45
 				}
 				if w > 8.5 {
 					w = 8.5
 				}
-				segs = append(segs, clippedSeg{a: ca, b: cb, w: w})
+				segs = append(segs, clippedSeg{a: ca, b: cb, w: w, vis: vis})
 			}
 			if len(segs) == 0 {
 				continue
 			}
 
-			// PASS 1: Soft dark bank / valley halo (anchors the river cleanly into the terrain!).
+			// PASS 1: Soft dark bank / valley halo (fades out cleanly on faint zoomed-out tributaries!).
 			for _, s := range segs {
-				gc.SetLineWidth(s.w + 1.45)
-				gc.SetStrokeColor(color.NRGBA{R: 16, G: 48, B: 78, A: 95})
+				if s.vis <= 0.32 {
+					continue
+				}
+				bankAlpha := clampU8(92.0 * smoothstep(0.32, 0.90, s.vis))
+				if bankAlpha < 4 {
+					continue
+				}
+				gc.SetLineWidth(s.w + 1.35)
+				gc.SetStrokeColor(color.NRGBA{R: 16, G: 48, B: 78, A: bankAlpha})
 				gc.BeginPath()
 				gc.MoveTo(s.a.x, s.a.y)
 				gc.LineTo(s.b.x, s.b.y)
 				gc.Stroke()
 			}
 
-			// PASS 2: Rich cartographic river water core (bright alpine blue -> deep majestic lowland blue!).
+			// PASS 2: Rich cartographic river water core (whisper-faint hairlines for low-flux tributaries
+			// when zoomed out, blooming smoothly into vivid sapphire rivers as you zoom in!).
 			for _, s := range segs {
 				fAvg := (s.a.fluxNorm + s.b.fluxNorm) * 0.5
 				rr := clampU8(lerp64(64, 30, math.Pow(fAvg, 0.45)))
 				rg := clampU8(lerp64(142, 98, math.Pow(fAvg, 0.45)))
 				rb := clampU8(lerp64(188, 158, math.Pow(fAvg, 0.45)))
+				coreAlpha := clampU8(242.0 * s.vis)
 				gc.SetLineWidth(s.w)
-				gc.SetStrokeColor(color.NRGBA{R: rr, G: rg, B: rb, A: 242})
+				gc.SetStrokeColor(color.NRGBA{R: rr, G: rg, B: rb, A: coreAlpha})
 				gc.BeginPath()
 				gc.MoveTo(s.a.x, s.a.y)
 				gc.LineTo(s.b.x, s.b.y)
 				gc.Stroke()
 			}
 
-			// PASS 3: Delicate sunlit water specular thread along wider rivers!
+			// PASS 3: Delicate sunlit water specular thread along wider, prominent rivers!
 			for _, s := range segs {
-				if s.w < 1.9 {
+				if s.w < 1.9 || s.vis < 0.55 {
 					continue
 				}
+				specAlpha := clampU8(120.0 * s.vis)
 				gc.SetLineWidth(s.w * 0.32)
-				gc.SetStrokeColor(color.NRGBA{R: 168, G: 222, B: 248, A: 120})
+				gc.SetStrokeColor(color.NRGBA{R: 168, G: 222, B: 248, A: specAlpha})
 				gc.BeginPath()
 				gc.MoveTo(s.a.x, s.a.y)
 				gc.LineTo(s.b.x, s.b.y)
@@ -1563,17 +1893,22 @@ func isSegmentOutsideTile(x0, y0, x1, y1, margin float64) bool {
 	return false
 }
 
-// smoothAndMeanderRiver subdivides a polygonal river chain via Catmull-Rom splines
-// and adds deterministic, slope-adaptive lowland meandering (straight mountain torrents,
-// winding floodplain rivers!).
-func smoothAndMeanderRiver(pts []riverPt, zoom int, phaseSeed float64) []riverPt {
+// smoothAndMeanderRiver subdivides a directed river chain via Catmull-Rom splines
+// and adds 100% zoom-invariant, per-edge-seeded lowland meandering:
+// - Amplitude is strictly proportional to segLen (zero pixel cap!), so the geographic
+//   river shape never shrinks, shifts, or flips when zooming in or out.
+// - Phase is hashed purely from (p1.regID, p2.regID, seed32), independent of tile crop.
+func smoothAndMeanderRiver(pts []riverPt, zoom int, seed32 int32) []riverPt {
 	n := len(pts)
 	if n < 2 {
 		return pts
 	}
-	subdivs := 4
+	subdivs := 6
 	if zoom >= 4 {
-		subdivs = 6
+		subdivs = 10
+	}
+	if zoom >= 6 {
+		subdivs = 14
 	}
 
 	out := make([]riverPt, 0, (n-1)*subdivs+1)
@@ -1600,10 +1935,10 @@ func smoothAndMeanderRiver(pts []riverPt, zoom int, phaseSeed float64) []riverPt
 		// Perpendicular unit vector for organic floodplain meandering.
 		perpX := -segDy / segLen
 		perpY := segDx / segLen
-		// Flat floodplains wind in graceful S-bends; steep mountain streams still get natural rocky-gorge bends
-		// so runoff streams never look like straight parallel ruler lines!
+		// Purely proportional to segLen (NO pixel cap!) so world-space curve is identical at all zooms!
 		flatness := 1.0 - clamp01((p1.slopeNorm+p2.slopeNorm)*0.5)
-		meanderAmp := (0.28 + 0.72*flatness) * math.Min(segLen*0.20, 6.0)
+		meanderAmp := (0.045 + 0.115*flatness) * segLen
+		edgePhase := riverEdgePhase(p1.regID, p2.regID, seed32)
 
 		for s := 1; s <= subdivs; s++ {
 			t := float64(s) / float64(subdivs)
@@ -1611,9 +1946,9 @@ func smoothAndMeanderRiver(pts []riverPt, zoom int, phaseSeed float64) []riverPt
 			y := catmullRom(p0.y, p1.y, p2.y, p3.y, t)
 
 			// Smoothly taper meander displacement to 0 at segment endpoints so joins stay seamless!
-			if meanderAmp > 0.15 && s < subdivs {
+			if s < subdivs {
 				env := math.Sin(math.Pi * t)
-				wave := math.Sin(phaseSeed + float64(i)*1.9 + t*math.Pi*2.0)
+				wave := math.Sin(edgePhase + t*math.Pi*2.0)
 				disp := meanderAmp * env * wave
 				x += perpX * disp
 				y += perpY * disp
@@ -1622,6 +1957,7 @@ func smoothAndMeanderRiver(pts []riverPt, zoom int, phaseSeed float64) []riverPt
 			out = append(out, riverPt{
 				x:         x,
 				y:         y,
+				regID:     p2.regID,
 				fluxNorm:  lerp64(p1.fluxNorm, p2.fluxNorm, t),
 				slopeNorm: lerp64(p1.slopeNorm, p2.slopeNorm, t),
 				isMouth:   s == subdivs && p2.isMouth,

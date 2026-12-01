@@ -5,6 +5,7 @@ package genworldvoronoi
 
 import (
 	"log"
+	"sync"
 
 	"github.com/Flokey82/genworldvoronoi/bio"
 	"github.com/Flokey82/genworldvoronoi/civ2"
@@ -16,6 +17,11 @@ type Map struct {
 	*bio.Bio // Plants / animals / funghi
 	//*civ.Civ // Civilization
 	*civ2.Civ
+
+	// Cached globally-deterministic downhill river chains (built once on demand)
+	// so every zoom level and tile renders identical river geometry without popping or flipping.
+	riverCacheOnce sync.Once
+	cachedRivers   []cachedRiverChain
 
 	// *TileCache
 	// CoarseMeshes []*SphereMesh // Coarse meshes for each zoom level.

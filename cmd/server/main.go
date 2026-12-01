@@ -75,10 +75,13 @@ var (
 	numPlates               int     = 25
 	oceanPlatesFraction     float64 = 0.65
 	oceanPlatesAltSelection bool    = true
-	numPoints               int     = 400000
+	numPoints               int     = 1000000
 	numVolcanoes            int     = 10
 	jitter                  float64 = 0.0
 	useGlobe                bool    = false
+	useEarth                bool    = false
+	earthTopoPath           string  = ""
+	earthBathyPath          string  = ""
 	numCities               int     = 150
 	numEmpires              int     = 10
 	numCityStates           int     = 150
@@ -107,6 +110,9 @@ func init() {
 	flag.IntVar(&numPoints, "num_points", numPoints, "number of points")
 	flag.IntVar(&numVolcanoes, "num_volcanoes", numVolcanoes, "number of volcanoes")
 	flag.BoolVar(&useGlobe, "use_globe", useGlobe, "use 3D globe")
+	flag.BoolVar(&useEarth, "earth", useEarth, "use Earth topography instead of procedural plate tectonics")
+	flag.StringVar(&earthTopoPath, "earth_topo", earthTopoPath, "equirectangular Earth topography PNG/JPEG (e.g. NASA GEBCO)")
+	flag.StringVar(&earthBathyPath, "earth_bathy", earthBathyPath, "equirectangular Earth bathymetry PNG/JPEG paired with -earth_topo")
 	flag.Float64Var(&jitter, "jitter", jitter, "jitter")
 	flag.IntVar(&numCities, "num_cities", numCities, "number of cities")
 	flag.IntVar(&numEmpires, "num_empires", numEmpires, "number of empires")
@@ -141,6 +147,9 @@ func main() {
 	cfg.GeoConfig.NumPoints = numPoints
 	cfg.GeoConfig.NumVolcanoes = numVolcanoes
 	cfg.GeoConfig.Jitter = jitter
+	cfg.GeoConfig.UseEarth = useEarth
+	cfg.GeoConfig.EarthTopoPath = earthTopoPath
+	cfg.GeoConfig.EarthBathyPath = earthBathyPath
 	cfg.CivConfig.NumCities = numCities
 	cfg.CivConfig.NumEmpires = numEmpires
 	cfg.CivConfig.NumCityStates = numCityStates

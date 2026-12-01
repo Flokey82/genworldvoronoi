@@ -70,8 +70,22 @@ func EarthElevation(lat, lon float64) float64 {
 	}
 
 	if !isLand {
-		// Ocean depth (-0.45 deep basin).
-		return -0.45
+		// Smooth curved bathymetry: abyssal plains, spreading mid-ocean ridges, and curved subduction trenches
+		// (using polyline Gaussian falloff in both lat & lon so there are zero hard rectangular edges!).
+		depth := -0.54 - 0.08*math.Sin(lat*0.09+0.5)*math.Cos(lon*0.07)
+		for _, feat := range earthOceanFeatures {
+			d := distToPolylineDeg(lat, lon, feat.pts)
+			if d < feat.width*2.8 {
+				depth += feat.height * math.Exp(-(d*d)/(feat.width*feat.width))
+			}
+		}
+		if depth > -0.08 {
+			depth = -0.08
+		}
+		if depth < -0.95 {
+			depth = -0.95
+		}
+		return depth
 	}
 
 	// Base continental lowland elevation (~200-400 m -> 0.04..0.06), gently varied.
@@ -327,4 +341,20 @@ var earthPlateaus = []earthPlateau{
 	{lat: 38.0, lon: -112.0, radLat: 5.5, radL: 6.5, height: 0.24},
 	// Altiplano (Central Andes)
 	{lat: -18.5, lon: -68.5, radLat: 4.0, radL: 2.5, height: 0.50},
+}
+
+// Smooth curved ocean-floor bathymetry polylines (positive height = shallower ridge, negative = deep trench).
+var earthOceanFeatures = []earthRidge{
+	// Mid-Atlantic Ridge (Iceland -> Azores -> South Atlantic)
+	{pts: [][2]float64{{64, -22}, {52, -32}, {38, -32}, {22, -45}, {8, -38}, {-4, -14}, {-22, -14}, {-40, -16}, {-54, -4}}, height: 0.25, width: 5.5},
+	// East Pacific Rise
+	{pts: [][2]float64{{18, -106}, {4, -104}, {-14, -112}, {-34, -110}, {-52, -118}}, height: 0.22, width: 6.0},
+	// Central & Southwest Indian Ridges
+	{pts: [][2]float64{{8, 58}, {-8, 68}, {-25, 70}, {-42, 78}}, height: 0.20, width: 5.5},
+	// Mariana & Japan-Kuril Trenches (smooth curved island-arc trench!)
+	{pts: [][2]float64{{46, 154}, {36, 144}, {26, 143}, {18, 147}, {12, 143}}, height: -0.28, width: 2.6},
+	// Peru-Chile Trench
+	{pts: [][2]float64{{-5, -82}, {-16, -77}, {-28, -73}, {-40, -75}}, height: -0.24, width: 2.5},
+	// Java / Sunda Trench
+	{pts: [][2]float64{{4, 94}, {-6, 102}, {-11, 114}, {-11, 124}}, height: -0.22, width: 2.6},
 }

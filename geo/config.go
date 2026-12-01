@@ -12,12 +12,15 @@ type GeoConfig struct {
 	MultiplyNoise           bool    // Multiply noise instead of adding
 	Jitter                  float64 // Jitter factor (randomness in point distribution)
 	UseLegacyPlateGrowth    bool    // Use legacy mesh-dependent BFS plate growth instead of resolution-invariant spherical plates
+	UseEarth                bool    // Use simplified Earth topography instead of procedural plate tectonics
+	EarthTopoPath           string  // Optional equirectangular topography PNG/JPEG (e.g. NASA GEBCO)
+	EarthBathyPath          string  // Optional equirectangular bathymetry PNG/JPEG paired with EarthTopoPath
 }
 
 // NewGeoConfig returns a new config for geography / geology / climate generation.
 func NewGeoConfig() *GeoConfig {
 	return &GeoConfig{
-		NumPoints:               400000,
+		NumPoints:               1000000,
 		NumPlates:               25,
 		OceanPlatesFraction:     0.5,
 		OceanPlatesAltSelection: false,

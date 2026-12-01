@@ -939,13 +939,21 @@ func (m *Geo) assignRegionElevationTectonic() {
 	distRift, strRift := m.propagateWeightedField(landRiftSeeds, boundaryOffset)
 
 	// 3. Multi-scale 3D noise generators (evaluated strictly on unit sphere xyz).
-	//    Octave frequencies stay below the 40k Nyquist limit (~28) so coastlines
-	//    carve rich bays, peninsulas, and archipelagos without aliasing across resolutions.
+	//    Macro/meso octaves stay below the 40k Nyquist limit (~28) for cross-resolution stability,
+	//    while resolution-adaptive high-frequency octaves (24..110) activate smoothly on 160k..2M
+	//    meshes to carve realistic fjords, Mediterranean/Aegean-scale islands, and jagged alpine spurs!
 	macroNoise := noise.NewNoise(3, 0.52, m.Seed+101)
 	mesoNoise := noise.NewNoise(3, 0.52, m.Seed+202)
 	fineNoise := noise.NewNoise(2, 0.50, m.Seed+303)
 	ridgedNoise := noise.NewNoise(4, 0.52, m.Seed+404)
 	arcNoise := noise.NewNoise(3, 0.55, m.Seed+505)
+	basinNoise := noise.NewNoise(2, 0.50, m.Seed+606)
+	microNoise := noise.NewNoise(3, 0.52, m.Seed+707)
+
+	// Smooth Nyquist-aware weights for high-resolution coastal/island/spur octaves.
+	nyquist := 0.30 * math.Sqrt(float64(numRegions))
+	hiDetailW := math.Max(0, math.Min(1, (nyquist-45.0)/65.0))
+	ultraDetailW := math.Max(0, math.Min(1, (nyquist-120.0)/110.0))
 
 	elevs := make([]float64, numRegions)
 	various.KickOffChunkWorkers(numRegions, func(start, end int) {
@@ -953,17 +961,33 @@ func (m *Geo) assignRegionElevationTectonic() {
 			px, py, pz := xyz[3*r], xyz[3*r+1], xyz[3*r+2]
 			isOcean := plateIsOcean[regPlate[r]]
 
-			// A. Smooth crustal base & broad passive continental shelves (~800 km transition)
-			//    so fractal coastline noise carves realistic bays, peninsulas, and archipelagos.
+			// A. Earth-like passive continental shelves & interior sedimentary river basins:
+			//    - Ocean: shallow turquoise shelf (~200-350 km) dropping down a crisp continental
+			//      slope into deep abyssal plains (rather than a uniform linear gradient).
+			//    - Land: low flat drainage basins (Amazon/Congo/Ganges style) with gentle interior
+			//      undulation instead of uniform convex dome-shaped continents!
 			dm := distMargin[r]
 			if math.IsInf(dm, 1) {
 				dm = 1.0
 			}
 			var h float64
 			if isOcean {
-				h = -0.04 - 0.46*math.Tanh(dm/0.13)
+				// Passive continental shelf smoothly transitioning to deep abyssal plain.
+				shelf := -0.04 - 0.46*math.Tanh(dm/0.13)
+				if hiDetailW > 0 {
+					// On high-res meshes (160k..2M), sharpen the continental shelf/slope break!
+					shelfDrop := 1.0 / (1.0 + math.Exp(-(dm-0.065)/0.022))
+					hiShelf := -0.04 - 0.06*math.Tanh(dm/0.045) - 0.44*shelfDrop
+					shelf = shelf*(1.0-hiDetailW) + hiShelf*hiDetailW
+				}
+				h = shelf
 			} else {
 				h = 0.03 + 0.25*math.Tanh(dm/0.12)
+				if hiDetailW > 0 {
+					// On high-res meshes (160k..2M), carve subtle interior sedimentary river basins!
+					basin := basinNoise.Eval3(px*2.8, py*2.8, pz*2.8) // [-1, 1]
+					h += hiDetailW * (0.045*basin*math.Tanh(dm/0.07) - 0.04*math.Tanh(dm/0.12))
+				}
 			}
 
 			// B. Folded mountain ranges & high plateaus (ridged multifractal noise).
@@ -971,6 +995,10 @@ func (m *Geo) assignRegionElevationTectonic() {
 				d := distMtn[r]
 				if d < 0.36 {
 					ridge := evalRidged3(ridgedNoise, px*5.2, py*5.2, pz*5.2)
+					if hiDetailW > 0 {
+						fineRidge := evalRidged3(microNoise, px*22.0, py*22.0, pz*22.0)
+						ridge = ridge*(1.0-0.22*hiDetailW) + fineRidge*(0.22*hiDetailW)
+					}
 					oro := strMtn[r] * (0.64*math.Exp(-d/0.055) + 0.22*math.Exp(-d/0.115))
 					h += oro * (0.35 + 0.95*ridge)
 				}
@@ -994,11 +1022,14 @@ func (m *Geo) assignRegionElevationTectonic() {
 				}
 			}
 
-			// D. Divergent features: submerged mid-ocean ridges & continental rift valleys.
-			if isOcean && !math.IsInf(distRidge[r], 1) && distRidge[r] < 0.20 {
+			// D. Divergent features: submerged mid-ocean ridges (with fracture-zone grain) & continental rift valleys.
+			if isOcean && !math.IsInf(distRidge[r], 1) && distRidge[r] < 0.22 {
 				d := distRidge[r]
 				nRidge := 0.75 + 0.5*fineNoise.Eval3(px*9.0, py*9.0, pz*9.0)
-				h += 0.20 * strRidge[r] * math.Exp(-d/0.048) * nRidge
+				if hiDetailW > 0 {
+					nRidge += 0.22 * hiDetailW * microNoise.Eval3(px*28.0, py*28.0, pz*28.0)
+				}
+				h += 0.22 * strRidge[r] * math.Exp(-d/0.050) * nRidge
 			}
 			if !isOcean && !math.IsInf(distRift[r], 1) && distRift[r] < 0.18 {
 				d := distRift[r]
@@ -1010,7 +1041,7 @@ func (m *Geo) assignRegionElevationTectonic() {
 
 			// E. Additive multi-scale 3D fractal coastline & terrain sculpting:
 			//    domain-warped fBm moves the elev=0 shoreline organically to form jagged
-			//    peninsulas, bays, fjords, inland seas, and coastal archipelagos.
+			//    peninsulas, bays, fjords, inland seas, and coastal archipelagos (Mallorca/Aegean scale at 1M-2M!).
 			nMacro := macroNoise.Eval3(px*2.2, py*2.2, pz*2.2)
 			wShift := 0.22 * nMacro
 			nMeso := mesoNoise.Eval3(px*5.2+wShift, py*5.2-wShift, pz*5.2+wShift)
@@ -1022,6 +1053,17 @@ func (m *Geo) assignRegionElevationTectonic() {
 				coastFactor = 0.55
 			}
 			h += coastFactor * (0.40*nMacro + 0.24*nMeso + 0.08*nFine)
+
+			if hiDetailW > 0 {
+				// Resolution-adaptive fine coastal islands, fjords & valley corrugations (24..54 rad^-1).
+				nHi := microNoise.Eval3(px*25.0+wShift*0.4, py*25.0-wShift*0.4, pz*25.0)
+				h += coastFactor * hiDetailW * 0.048 * nHi
+			}
+			if ultraDetailW > 0 {
+				// Ultra-fine 1M-2M micro-islands, capes, and rocky headlands (~60 rad^-1).
+				nUltra := microNoise.Eval3(px*58.0, py*58.0, pz*58.0)
+				h += coastFactor * ultraDetailW * 0.022 * nUltra
+			}
 
 			elevs[r] = h
 		}

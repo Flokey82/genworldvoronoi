@@ -54,6 +54,26 @@ func NewGeo(seed int64, cfg *GeoConfig) (*Geo, error) {
 }
 
 func (m *Geo) GenerateGeology() {
+	if m.EarthTopoPath != "" {
+		start := time.Now()
+		demElevs, err := LoadEarthHeightmapImages(m.LatLon, m.EarthTopoPath, m.EarthBathyPath)
+		if err != nil {
+			log.Printf("WARNING: failed to load Earth DEM (%v), falling back to analytical Earth", err)
+			demElevs = BuildEarthElevation(m.LatLon)
+		} else {
+			log.Println("Done Earth DEM elevation in ", time.Since(start).String())
+		}
+		m.GenerateFromElevation(demElevs)
+		return
+	}
+	if m.UseEarth {
+		start := time.Now()
+		earthElevs := BuildEarthElevation(m.LatLon)
+		log.Println("Done Earth elevation in ", time.Since(start).String())
+		m.GenerateFromElevation(earthElevs)
+		return
+	}
+
 	// Generate tectonic plates.
 	start := time.Now()
 	m.generatePlates()

@@ -28,10 +28,10 @@ const biomeLegend = [
 const state = {
   displayMode: 0,
   drawVectorMode: 0,
-  drawRivers: false,
+  drawRivers: true,
   drawTradeRoutes: false,
   drawLakes: false,
-  drawShadows: false,
+  drawShadows: true,
   drawAspectShadows: false,
   drawTribes: true,
   drawStorms: true,
@@ -58,7 +58,7 @@ const map = L.map('map', {
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 new L.Hash(map);
 
-const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers}&trade={trade}&lakes={lakes}&shadows={shadows}&aspectshadows={aspectshadows}', {
+const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers}&trade={trade}&lakes={lakes}&shadows={shadows}&aspectshadows={aspectshadows}&t={t}', {
   attribution: '&copy; GenWorldVoronoi',
   maxZoom: 20, minZoom: 1, tms: true,
   d: () => state.displayMode,
@@ -67,7 +67,8 @@ const tl = L.tileLayer('tiles/{z}/{x}/{y}?d={d}&vectors={vectors}&rivers={rivers
   trade: () => state.drawTradeRoutes,
   lakes: () => state.drawLakes,
   shadows: () => state.drawShadows,
-  aspectshadows: () => state.drawAspectShadows
+  aspectshadows: () => state.drawAspectShadows,
+  t: () => state.timeOfDay
 }).addTo(map);
 
 const geojsonLayer = L.geoJSON().addTo(map);
